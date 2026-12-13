@@ -31,6 +31,8 @@ interface TopicUI {
   /** Contribution à mettre en évidence un instant (celle qu'on vient de publier). */
   flashId: string | null;
   canWrite: boolean;
+  /** Nombre de textes déjà affichés dans chaque liste, pour la retrouver telle quelle en revenant dessus. */
+  pages: Map<string, number>;
 }
 
 const TopicUIContext = createContext<TopicUI | null>(null);
@@ -56,6 +58,7 @@ export function TopicUIProvider({ store, children }: { store: TopicStore; childr
   const [open, setOpen] = useState<Open>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
+  const [pages] = useState(() => new Map<string, number>());
 
   const flash = useCallback((id: string) => {
     setFlashId(id);
@@ -89,6 +92,7 @@ export function TopicUIProvider({ store, children }: { store: TopicStore; childr
       store,
       flashId,
       canWrite,
+      pages,
       compose(target) {
         if (needAccount("Pour participer, il te faut un compte. C'est gratuit et ça prend une minute.", target)) return;
         setOpen({ kind: "compose", target });
@@ -117,7 +121,7 @@ export function TopicUIProvider({ store, children }: { store: TopicStore; childr
           .catch((error: unknown) => toast(errorMessage(error), "error"));
       },
     };
-  }, [store, user, flashId, canWrite, toast]);
+  }, [store, user, flashId, canWrite, pages, toast]);
 
   return (
     <TopicUIContext.Provider value={value}>

@@ -11,7 +11,7 @@ import {
   TreeIcon,
   UsersIcon,
 } from "../components/icons";
-import { anchorsOf, HeartButton, NodeCard, NodeChips, NodeMeta, nodeHref, useNodeMenu } from "../components/NodeCard";
+import { anchorsOf, HeartButton, NodeCard, NodeChips, NodeMeta, nodeHeading, nodeHref, useNodeMenu } from "../components/NodeCard";
 import { SelectableText, type AnchoredRebound } from "../components/SelectableText";
 import { TopicUIProvider, useTopicUI } from "../components/topic-ui";
 import {
@@ -20,6 +20,7 @@ import {
   Chip,
   EmptyState,
   LinkButton,
+  ListMore,
   Menu,
   Notice,
   Segmented,
@@ -27,6 +28,7 @@ import {
   WindowCard,
 } from "../components/ui";
 import { count, longDate, quoted, typo } from "../lib/format";
+import { PAGE_SIZE, useProgressive } from "../lib/progressive";
 import { Link, navigate, useLocation } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
@@ -36,6 +38,18 @@ import { useTitle } from "../lib/use-title";
 const TreeView = lazy(() => import("./TreeView"));
 
 export type TopicView = { kind: "list" } | { kind: "node"; id: string } | { kind: "tree" };
+
+/** Titre de l'onglet : le sujet, précédé du texte ou de la vue en cours. */
+function tabTitle(store: TopicStore, view: TopicView): string {
+  const topic = store.topic;
+  if (!topic) return "Sujet";
+  if (view.kind === "tree") return `Arbre · ${topic.title}`;
+  if (view.kind === "node") {
+    const node = store.tree().byId.get(view.id);
+    if (node) return `${nodeHeading(node)} · ${topic.title}`;
+  }
+  return topic.title;
+}
 
 export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
   const { user, patchUser } = useSession();
@@ -74,7 +88,7 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
   }, [userId, store]);
 
   useTopicVersion(store);
-  useTitle(store.topic?.title ?? "Sujet");
+  useTitle(tabTitle(store, view));
 
   if (store.phase === "loading") {
     return (
@@ -86,7 +100,7 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
   if (store.phase === "missing" || store.phase === "gone") {
     return (
       <div className="page">
-        <EmptyState face="(｡•́︿•̀｡)" title={store.phase === "gone" ? "Ce sujet n'est plus disponible" : "Ce sujet n'existe pas"}>
+        <EmptyState page face="(｡•́︿•̀｡)" title={store.phase === "gone" ? "Ce sujet n'est plus disponible" : "Ce sujet n'existe pas"}>
           <p>Il a peut-être été retiré, ou l'adresse n'est pas la bonne.</p>
           <LinkButton href="/" variant="primary">
             Voir les sujets en cours
@@ -98,7 +112,7 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
   if (store.phase === "error" || !store.topic) {
     return (
       <div className="page">
-        <EmptyState face="(；￣Д￣)" title="Impossible de charger ce sujet">
+        <EmptyState page face="(；￣Д￣)" title="Impossible de charger ce sujet">
           <p>{store.errorText}</p>
           <Button variant="primary" onClick={() => void store.load()}>
             Réessayer
@@ -196,6 +210,9 @@ function TopicHome() {
     // version : la liste dépend de l'état du sujet, qui change sans que ces références changent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roots, passage, sort, tree, version]);
+
+  // Un sujet peut recevoir des centaines de réflexions : on n'en dessine qu'une page à la fois.
+  const paged = useProgressive(shown, ui.pages, `sujet|${sort}|${passage?.join(",") ?? ""}`, ui.flashId);
 
   const passageQuote = passage ? (roots?.find((node) => node.id === passage[0])?.anchor?.quote ?? null) : null;
 
@@ -297,11 +314,14 @@ function TopicHome() {
             )}
           </EmptyState>
         ) : (
-          <div className="node-list">
-            {shown.map((node) => (
-              <NodeCard key={node.id} node={node} />
-            ))}
-          </div>
+          <>
+            <div className="node-list">
+              {paged.visible.map((node) => (
+                <NodeCard key={node.id} node={node} />
+              ))}
+            </div>
+            <ListMore remaining={paged.remaining} step={PAGE_SIZE} noun="réflexion" more={paged.more} end={paged.end} />
+          </>
         )}
       </section>
     </div>
@@ -353,10 +373,18 @@ function NodeView({ id }: { id: string }) {
     return new Set(filter.kind === "passage" ? filter.ids : []);
   }, [hovered, filter]);
 
+  const all = children ?? [];
+  const whole = all.filter((child) => !child.anchor || child.anchor.start < 0);
+  let shown = filter.kind === "all" ? all : filter.kind === "whole" ? whole : all.filter((child) => filter.ids.includes(child.id));
+  if (sort === "hearts") shown = [...shown].sort((a, b) => b.hearts - a.hearts || a.createdAt - b.createdAt);
+  // Un texte très discuté peut recevoir beaucoup de rebonds : on n'en dessine qu'une page à la fois.
+  const listKey = `texte|${id}|${sort}|${filter.kind === "passage" ? filter.ids.join(",") : filter.kind}`;
+  const paged = useProgressive(shown, ui.pages, listKey, ui.flashId);
+
   if (!node) {
     return (
       <div className="page">
-        <EmptyState face="(・_・ヾ" title="Ce texte n'est plus disponible">
+        <EmptyState page face="(・_・ヾ" title="Ce texte n'est plus disponible">
           <p>Il a peut-être été supprimé ou masqué.</p>
           <LinkButton href={`/sujet/${store.slug}`} variant="primary">
             Retourner au sujet
@@ -368,10 +396,6 @@ function NodeView({ id }: { id: string }) {
 
   const trail = ancestorsOf(tree, node.id);
   const parent = trail[trail.length - 1] ?? null;
-  const all = children ?? [];
-  const whole = all.filter((child) => !child.anchor || child.anchor.start < 0);
-  let shown = filter.kind === "all" ? all : filter.kind === "whole" ? whole : all.filter((child) => filter.ids.includes(child.id));
-  if (sort === "hearts") shown = [...shown].sort((a, b) => b.hearts - a.hearts || a.createdAt - b.createdAt);
   const removed = node.status === "deleted";
   const canRebound = ui.canWrite && node.status === "published";
   // Les rebonds affichés ici répondent à ce texte. La branche compte aussi les rebonds sur ces rebonds.
@@ -408,6 +432,7 @@ function NodeView({ id }: { id: string }) {
         )}
       </nav>
 
+      <h1 className="sr-only">{nodeHeading(node)}</h1>
       <FocusCard
         node={node}
         parent={parent}
@@ -465,11 +490,14 @@ function NodeView({ id }: { id: string }) {
             {removed && all.length === 0 && <p>Ce texte a été supprimé.</p>}
           </EmptyState>
         ) : (
-          <div className="node-list">
-            {shown.map((child) => (
-              <NodeCard key={child.id} node={child} onHover={child.anchor && child.anchor.start >= 0 ? setHovered : undefined} />
-            ))}
-          </div>
+          <>
+            <div className="node-list">
+              {paged.visible.map((child) => (
+                <NodeCard key={child.id} node={child} onHover={child.anchor && child.anchor.start >= 0 ? setHovered : undefined} />
+              ))}
+            </div>
+            <ListMore remaining={paged.remaining} step={PAGE_SIZE} noun="rebond" more={paged.more} end={paged.end} />
+          </>
         )}
       </section>
     </div>

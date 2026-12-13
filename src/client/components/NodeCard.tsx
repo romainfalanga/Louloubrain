@@ -24,6 +24,14 @@ export function nodeHref(slug: string, id: string): string {
   return `/sujet/${slug}/c/${id}`;
 }
 
+/** Nom d'un texte en une ligne, pour le titre de sa page et celui de l'onglet. */
+export function nodeHeading(node: NodeDTO): string {
+  if (node.status === "deleted") return "Texte supprimé";
+  const root = node.parentId === null;
+  if (!node.author) return root ? "Réflexion" : "Rebond";
+  return root ? `Réflexion écrite par ${node.author.pseudo}` : `Rebond écrit par ${node.author.pseudo}`;
+}
+
 /** Passages d'un texte sur lesquels quelqu'un a rebondi, d'après ses rebonds visibles. */
 export function anchorsOf(children: NodeDTO[] | undefined): AnchoredRebound[] {
   const list: AnchoredRebound[] = [];
@@ -110,8 +118,10 @@ export function HeartButton({ node }: { node: NodeDTO }) {
     <button
       type="button"
       className={`heart ${on ? "heart-on" : ""}`}
+      // Un bouton à bascule garde le même nom : seul son état « enfoncé » change.
+      // Ce nom reprend le nombre affiché dans le bouton.
       aria-pressed={on}
-      aria-label={on ? "Retirer mon soutien" : "Soutenir ce texte"}
+      aria-label={`Soutenir ce texte, ${count(node.hearts, "soutien")}`}
       title={on ? "Retirer mon soutien" : "Soutenir ce texte"}
       disabled={disabled}
       onClick={() => ui.heart(node)}

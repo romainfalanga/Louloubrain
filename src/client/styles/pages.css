@@ -767,6 +767,8 @@
   background: transparent;
   color: var(--ink);
   text-align: left;
+  /* Le contenu d'une carte hors de l'écran n'est pas dessiné : un très grand arbre reste fluide. */
+  content-visibility: auto;
 }
 .tree-card-main:hover {
   background: var(--rose-50);

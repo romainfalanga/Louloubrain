@@ -24,7 +24,7 @@ import {
 import { HeartButton, NodeChips, NodeMeta, nodeHref } from "../components/NodeCard";
 import { useTopicUI } from "../components/topic-ui";
 import { Avatar, Button, IconButton, LinkButton } from "../components/ui";
-import { count, longDate, typo } from "../lib/format";
+import { count, longDate, quoted, typo } from "../lib/format";
 import { Link, useLocation } from "../lib/router";
 import { isStaff, useSession } from "../lib/session";
 import { TopicBanners } from "./Topic";
@@ -65,16 +65,35 @@ function countAll(index: TreeIndex, id: string): number {
   return total;
 }
 
-/** Au premier affichage d'un grand arbre, on ne déplie que les deux premiers niveaux. */
+/** Nombre de cartes qu'un grand arbre montre au premier affichage. */
+const OPEN_BUDGET = 240;
+
+/**
+ * Au premier affichage, un grand arbre ne déplie que ses premiers niveaux :
+ * autant de niveaux que possible sans dépasser un nombre de cartes raisonnable.
+ * Les réflexions, au premier niveau, sont toujours visibles. Le reste se déplie à la demande.
+ */
 function initialCollapsed(index: TreeIndex): Set<string> {
   const collapsed = new Set<string>();
   if (index.byId.size <= 60) return collapsed;
-  const walk = (id: string, depth: number) => {
-    const kids = index.children.get(id) ?? [];
-    if (depth >= 2 && kids.length > 0) collapsed.add(id);
-    for (const kid of kids) walk(kid.id, depth + 1);
-  };
-  for (const root of index.children.get(null) ?? []) walk(root.id, 1);
+  const levels: NodeDTO[][] = [];
+  let level = index.children.get(null) ?? [];
+  while (level.length > 0) {
+    levels.push(level);
+    level = level.flatMap((node) => index.children.get(node.id) ?? []);
+  }
+  let open = 1;
+  let cards = levels[0]?.length ?? 0;
+  while (open < levels.length && cards + levels[open]!.length <= OPEN_BUDGET) {
+    cards += levels[open]!.length;
+    open++;
+  }
+  // À partir du dernier niveau ouvert, tout texte qui a des rebonds est replié.
+  for (let depth = open - 1; depth < levels.length; depth++) {
+    for (const node of levels[depth]!) {
+      if ((index.children.get(node.id)?.length ?? 0) > 0) collapsed.add(node.id);
+    }
+  }
   return collapsed;
 }
 
@@ -370,6 +389,7 @@ export default function TreeView() {
   return (
     <div className="page tree-page">
       <TopicBanners />
+      <h1 className="sr-only">Arbre du sujet {quoted(typo(topic.title))}</h1>
       <div className="tree-top">
         <Link href={`/sujet/${store.slug}`} className="trail-topic">
           <ArrowLeftIcon size={18} />

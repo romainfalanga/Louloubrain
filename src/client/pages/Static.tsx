@@ -113,7 +113,7 @@ export function NotFound() {
   useTitle("Page introuvable");
   return (
     <div className="page">
-      <EmptyState face="(・_・ヾ" title="Cette page n'existe pas">
+      <EmptyState page face="(・_・ヾ" title="Cette page n'existe pas">
         <p>L'adresse est peut-être incomplète, ou la page a été retirée.</p>
         <LinkButton href="/" variant="primary">
           Retourner à l'accueil

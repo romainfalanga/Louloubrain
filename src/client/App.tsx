@@ -36,7 +36,7 @@ function Splash() {
 function Failure({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div className="splash">
-      <EmptyState face="(；￣Д￣)" title="Le site ne répond pas">
+      <EmptyState page face="(；￣Д￣)" title="Le site ne répond pas">
         <p>{message || "Réessaie dans un instant."}</p>
         <Button variant="primary" onClick={retry}>
           Réessayer

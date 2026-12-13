@@ -8,10 +8,11 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type Ref,
+  type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
 import type { Role, UserDTO } from "../../shared/types";
-import { hueOf, initialOf, typo } from "../lib/format";
+import { count, hueOf, initialOf, typo } from "../lib/format";
 import { Link } from "../lib/router";
 import { CloseIcon, MoreIcon } from "./icons";
 
@@ -201,14 +202,47 @@ export function Spinner({ label = "Chargement" }: { label?: string }) {
   );
 }
 
-export function EmptyState({ face, title, children }: { face: string; title: string; children?: ReactNode }) {
+interface EmptyStateProps {
+  face: string;
+  title: string;
+  /** Le message tient lieu de page entière : son titre devient alors le titre principal. */
+  page?: boolean;
+  children?: ReactNode;
+}
+
+export function EmptyState({ face, title, page = false, children }: EmptyStateProps) {
+  const Title = page ? "h1" : "p";
   return (
     <div className="empty">
       <p className="empty-face" aria-hidden="true">
         {face}
       </p>
-      <p className="empty-title">{typo(title)}</p>
+      <Title className="empty-title">{typo(title)}</Title>
       {children && <div className="empty-body">{children}</div>}
+    </div>
+  );
+}
+
+/** Bas d'une liste affichée progressivement. La suite arrive en approchant, ou en appuyant sur le bouton. */
+export function ListMore({
+  remaining,
+  step,
+  noun,
+  more,
+  end,
+}: {
+  remaining: number;
+  step: number;
+  noun: string;
+  more: () => void;
+  end: RefObject<HTMLDivElement | null>;
+}) {
+  if (remaining <= 0) return null;
+  return (
+    <div className="list-more" ref={end}>
+      <Button variant="soft" onClick={more}>
+        Afficher {count(Math.min(remaining, step), noun)} de plus
+      </Button>
     </div>
   );
 }

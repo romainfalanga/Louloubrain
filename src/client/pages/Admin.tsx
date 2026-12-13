@@ -82,7 +82,7 @@ export default function Admin({ tab }: { tab: string | null }) {
   if (!staff) {
     return (
       <div className="page">
-        <EmptyState face="(・_・ヾ" title="Cette page est réservée à l'équipe">
+        <EmptyState page face="(・_・ヾ" title="Cette page est réservée à l'équipe">
           <LinkButton href="/" variant="primary">
             Retourner à l'accueil
           </LinkButton>

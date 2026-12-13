@@ -418,7 +418,7 @@ export function ResetPassword() {
   if (info.phase === "invalid") {
     return (
       <div className="page">
-        <EmptyState face="(・_・ヾ" title="Ce lien ne fonctionne pas">
+        <EmptyState page face="(・_・ヾ" title="Ce lien ne fonctionne pas">
           <p>{info.message}</p>
           <LinkButton href="/connexion" variant="primary">
             Retourner à la connexion
