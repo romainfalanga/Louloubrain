@@ -1,0 +1,60 @@
+/*
+ * Direction artistique : celle de Louloutic (son Linktree, sa bannière Twitch, ses overlays de stream).
+ * Dégradé rose pastel, pastilles blanches très arrondies, typographie ronde,
+ * petites « fenêtres » rétro, nuages, nœuds et cœurs.
+ *
+ * Les couleurs de texte sont choisies pour rester lisibles (contraste d'au moins 4,5:1).
+ * Le rose clair du Linktree ne sert qu'aux fonds et aux décors, jamais à du texte courant.
+ */
+:root {
+  /* Roses de la marque */
+  --rose-50: #fff7fb;
+  --rose-100: #ffeef6;
+  --rose-200: #ffe2fa; /* fond de la bannière Twitch */
+  --rose-250: #ffdefe; /* bas du dégradé du Linktree */
+  --rose-300: #ffc7da;
+  --rose-400: #f8a8b6; /* haut du dégradé du Linktree */
+  --rose-500: #f897ba; /* rose des boutons du Linktree, en décor seulement */
+  --orchid: #f6ade8;
+  --lilac: #e4d4fb;
+  --lilac-deep: #7a52b3;
+
+  /* Couleurs de texte et d'action */
+  --framboise: #c2306a;
+  --framboise-dark: #a3225a;
+  --framboise-deep: #7f1a46;
+  --ink: #4a1f3d;
+  --ink-soft: #6b3358;
+  --muted: #7a4a68;
+  --white: #ffffff;
+
+  /* États */
+  --ok-bg: #e2f6ea;
+  --ok-ink: #1f6a48;
+  --warn-bg: #fff1cf;
+  --warn-ink: #7a4d00;
+  --danger-bg: #ffe3e0;
+  --danger-ink: #a8251d;
+  --danger: #c4372e;
+
+  /* Surfaces */
+  --page-top: var(--rose-400);
+  --page-bottom: var(--rose-250);
+  --card: var(--white);
+  --card-edge: #ffd0e2;
+  --line: #f6d3e2;
+
+  /* Typographie */
+  --font-display: "Fredoka Variable", "Fredoka", "Nunito Variable", system-ui, sans-serif;
+  --font-body: "Nunito Variable", "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Formes */
+  --radius-card: 28px;
+  --radius-field: 18px;
+  --radius-pill: 999px;
+  --shadow-card: 0 6px 0 rgba(194, 48, 106, 0.13);
+  --shadow-float: 0 14px 40px rgba(122, 28, 73, 0.22);
+
+  --page-width: 1040px;
+  --reading-width: 760px;
+}
