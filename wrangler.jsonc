@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "louloubrain",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "workers_dev": true,
+
+  // Le site est une application monopage : seules les routes /api/* font tourner le Worker.
+  // Toutes les autres requêtes sont servies comme fichiers statiques, gratuitement.
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Toute la base de données vit dans un Durable Object SQLite unique.
+  // ATTENTION : ne jamais supprimer ni renommer cette classe, les données partiraient avec.
+  "durable_objects": {
+    "bindings": [{ "name": "DB", "class_name": "LoulouBrainDB" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoulouBrainDB"] }],
+
+  // Garde-fous par adresse IP, sur une minute. Les limites par personne sont dans la base.
+  "ratelimits": [
+    { "name": "RL_AUTH", "namespace_id": "88201", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RL_WRITE", "namespace_id": "88202", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RL_READ", "namespace_id": "88203", "simple": { "limit": 300, "period": 60 } }
+  ],
+
+  "observability": { "enabled": true }
+}

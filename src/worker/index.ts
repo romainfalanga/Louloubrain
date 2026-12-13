@@ -1,0 +1,233 @@
+/**
+ * Point d'entrée du Worker.
+ *
+ * Il ne répond qu'aux adresses /api/*. Le reste du site est constitué de fichiers statiques
+ * servis directement par Cloudflare, sans passer par ce code.
+ * Son rôle est volontairement mince : contrôler la requête, puis confier l'opération
+ * à la base (le Durable Object LoulouBrainDB), qui fait toutes les vérifications métier.
+ */
+import { readSessionCookie, sessionCookie } from "./cookies";
+import type { CallResult } from "./db/object";
+import type { OpName } from "./db/ops";
+
+export { LoulouBrainDB } from "./db/object";
+
+type Limit = "auth" | "write" | "read";
+
+interface Route {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  op: OpName;
+  limit: Limit;
+  /** Paramètres ajoutés d'office à l'opération. */
+  fixed?: Record<string, string>;
+  /** Paramètres de recherche (?q=...) transmis à l'opération. */
+  query?: string[];
+  /** Taille maximale du corps, en octets. */
+  maxBody?: number;
+}
+
+const DEFAULT_MAX_BODY = 64 * 1024;
+
+const ROUTES: Route[] = [
+  { method: "GET", path: "/api/session", op: "site.get", limit: "read" },
+  { method: "POST", path: "/api/setup", op: "setup.create", limit: "auth" },
+
+  { method: "POST", path: "/api/auth/register", op: "auth.register", limit: "auth" },
+  { method: "POST", path: "/api/auth/login", op: "auth.login", limit: "auth" },
+  { method: "POST", path: "/api/auth/logout", op: "auth.logout", limit: "write" },
+  { method: "POST", path: "/api/auth/password", op: "auth.changePassword", limit: "auth" },
+  { method: "POST", path: "/api/auth/delete", op: "auth.deleteAccount", limit: "auth" },
+  { method: "POST", path: "/api/auth/reset/info", op: "auth.resetInfo", limit: "auth" },
+  { method: "POST", path: "/api/auth/reset", op: "auth.resetComplete", limit: "auth" },
+
+  { method: "GET", path: "/api/me/activity", op: "me.activity", limit: "read" },
+
+  { method: "GET", path: "/api/topics", op: "topics.list", limit: "read" },
+  { method: "POST", path: "/api/topics", op: "topics.create", limit: "write" },
+  { method: "GET", path: "/api/topics/:slug", op: "topics.get", limit: "read" },
+  { method: "PATCH", path: "/api/topics/:id", op: "topics.update", limit: "write" },
+  { method: "DELETE", path: "/api/topics/:id", op: "topics.delete", limit: "write" },
+  { method: "POST", path: "/api/topics/:slug/nodes", op: "nodes.create", limit: "write" },
+
+  { method: "PATCH", path: "/api/nodes/:id", op: "nodes.edit", limit: "write" },
+  { method: "DELETE", path: "/api/nodes/:id", op: "nodes.delete", limit: "write" },
+  { method: "POST", path: "/api/nodes/:id/heart", op: "nodes.heart", limit: "write" },
+  { method: "POST", path: "/api/nodes/:id/report", op: "nodes.report", limit: "write" },
+  { method: "POST", path: "/api/nodes/:id/moderate", op: "nodes.moderate", limit: "write" },
+
+  { method: "GET", path: "/api/admin/overview", op: "admin.overview", limit: "read" },
+  { method: "POST", path: "/api/admin/reports/:id/resolve", op: "admin.reports.resolve", limit: "write" },
+  { method: "GET", path: "/api/admin/users", op: "admin.users.list", limit: "read", query: ["q", "offset"] },
+  { method: "PATCH", path: "/api/admin/users/:id", op: "admin.users.update", limit: "write" },
+  { method: "POST", path: "/api/admin/users/:id/reset-link", op: "admin.users.resetLink", limit: "write" },
+  { method: "GET", path: "/api/admin/settings", op: "admin.settings.get", limit: "read" },
+  { method: "PUT", path: "/api/admin/settings", op: "admin.settings.set", limit: "write" },
+  { method: "PUT", path: "/api/admin/avatar", op: "admin.avatar.set", limit: "write", maxBody: 420 * 1024 },
+  { method: "DELETE", path: "/api/admin/avatar", op: "admin.avatar.clear", limit: "write" },
+];
+
+interface Compiled extends Route {
+  pattern: RegExp;
+  keys: string[];
+}
+
+const COMPILED: Compiled[] = ROUTES.map((route) => {
+  const keys: string[] = [];
+  const source = route.path.replace(/:([a-z]+)/g, (_match, key: string) => {
+    keys.push(key);
+    return "([^/]+)";
+  });
+  return { ...route, keys, pattern: new RegExp(`^${source}$`) };
+});
+
+const JSON_HEADERS: Record<string, string> = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+};
+
+function json(status: number, body: string, extra?: Record<string, string>): Response {
+  return new Response(body, { status, headers: { ...JSON_HEADERS, ...extra } });
+}
+
+function failure(status: number, code: string, message: string): Response {
+  return json(status, JSON.stringify({ error: { code, message } }));
+}
+
+function database(env: Env) {
+  let namespace = env.DB;
+  try {
+    // Les données restent dans l'Union européenne.
+    namespace = env.DB.jurisdiction("eu");
+  } catch (error) {
+    // L'émulateur local ne connaît pas les juridictions : c'est le seul cas où l'on s'en passe.
+    // Toute autre erreur doit remonter, sinon le site écrirait dans une autre base que la sienne.
+    if (!(error instanceof Error) || !error.message.includes("not implemented in workerd")) throw error;
+  }
+  return namespace.get(namespace.idFromName("main"));
+}
+
+async function withinLimit(env: Env, limit: Limit, request: Request): Promise<boolean> {
+  const limiter = limit === "auth" ? env.RL_AUTH : limit === "write" ? env.RL_WRITE : env.RL_READ;
+  const key = request.headers.get("CF-Connecting-IP") ?? "inconnu";
+  try {
+    return (await limiter.limit({ key })).success;
+  } catch {
+    // Si le compteur est indisponible, on laisse passer : la base a ses propres garde-fous.
+    return true;
+  }
+}
+
+/** Lit le corps d'une requête en refusant ce qui dépasse la taille permise. */
+async function readBody(request: Request, maxBytes: number): Promise<string | null | Response> {
+  if (!request.body) return null;
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!type.toLowerCase().startsWith("application/json")) {
+    return failure(415, "invalide", "Format de requête non accepté.");
+  }
+  const declared = Number(request.headers.get("Content-Length") ?? "0");
+  if (declared > maxBytes) return failure(413, "trop_gros", "Ce contenu est trop volumineux.");
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > maxBytes) return failure(413, "trop_gros", "Ce contenu est trop volumineux.");
+  return bytes.byteLength === 0 ? null : new TextDecoder().decode(bytes);
+}
+
+async function handleApi(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const reading = method === "GET" || method === "HEAD";
+
+  // Une page d'un autre site ne doit pas pouvoir agir au nom d'une personne connectée.
+  if (!reading && request.headers.get("Origin") !== url.origin) {
+    return failure(403, "origine", "Requête refusée.");
+  }
+
+  if (url.pathname === "/api/live") return handleLive(request, env, url);
+  if (url.pathname === "/api/avatar" && reading) return handleAvatar(request, env);
+
+  let matched: { route: Compiled; params: Record<string, string> } | null = null;
+  let pathKnown = false;
+  for (const route of COMPILED) {
+    const found = route.pattern.exec(url.pathname);
+    if (!found) continue;
+    pathKnown = true;
+    if (route.method !== method) continue;
+    const params: Record<string, string> = { ...route.fixed };
+    route.keys.forEach((key, index) => {
+      params[key] = decodeURIComponent(found[index + 1] ?? "");
+    });
+    for (const key of route.query ?? []) {
+      const value = url.searchParams.get(key);
+      if (value !== null) params[key] = value;
+    }
+    matched = { route, params };
+    break;
+  }
+  if (!matched) {
+    return pathKnown
+      ? failure(405, "methode", "Méthode non acceptée.")
+      : failure(404, "introuvable", "Cette adresse n'existe pas.");
+  }
+  const { route, params } = matched;
+
+  if (!(await withinLimit(env, route.limit, request))) {
+    return failure(429, "trop_rapide", "Doucement, tu vas un peu vite. Réessaie dans un instant.");
+  }
+
+  const body = reading ? null : await readBody(request, route.maxBody ?? DEFAULT_MAX_BODY);
+  if (body instanceof Response) return body;
+
+  const token = readSessionCookie(request.headers.get("Cookie"));
+  const result: CallResult = await database(env).call({ token }, route.op, params, body);
+  if (!result.ok) return failure(result.status, result.code, result.message);
+
+  const headers: Record<string, string> = {};
+  if (result.session !== undefined) {
+    headers["Set-Cookie"] = sessionCookie(result.session, url.protocol === "https:");
+  }
+  return json(200, result.json, headers);
+}
+
+/** Connexion en direct à un sujet : la requête WebSocket est remise telle quelle à la base. */
+async function handleLive(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return failure(426, "invalide", "Connexion WebSocket attendue.");
+  }
+  if (request.headers.get("Origin") !== url.origin) return failure(403, "origine", "Requête refusée.");
+  if (!(await withinLimit(env, "read", request))) return failure(429, "trop_rapide", "Réessaie dans un instant.");
+  return database(env).fetch(request);
+}
+
+/** Image de profil du site. Son adresse change à chaque nouvelle image : elle peut rester en cache. */
+async function handleAvatar(request: Request, env: Env): Promise<Response> {
+  if (!(await withinLimit(env, "read", request))) return failure(429, "trop_rapide", "Réessaie dans un instant.");
+  const result = await database(env).call({ token: null }, "site.avatar", {}, null);
+  if (!result.ok) return failure(result.status, result.code, result.message);
+  const { type, data } = JSON.parse(result.json) as { type: string; data: string };
+  return new Response(Buffer.from(data, "base64"), {
+    headers: {
+      "Content-Type": type,
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'",
+    },
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith("/api/")) {
+      // N'arrive pas en production : seules les adresses /api/* sont dirigées vers ce code.
+      return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Introuvable", { status: 404 });
+    }
+    try {
+      return await handleApi(request, env);
+    } catch (error) {
+      console.error("[louloubrain] erreur inattendue", error);
+      return failure(500, "erreur", "Une erreur est survenue. Réessaie dans un instant.");
+    }
+  },
+} satisfies ExportedHandler<Env>;
