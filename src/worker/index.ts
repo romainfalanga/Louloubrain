@@ -126,18 +126,42 @@ async function withinLimit(env: Env, limit: Limit, request: Request): Promise<bo
   }
 }
 
-/** Lit le corps d'une requête en refusant ce qui dépasse la taille permise. */
+/**
+ * Lit le corps d'une requête en refusant ce qui dépasse la taille permise.
+ * La lecture s'arrête dès que la limite est franchie, même si la taille n'était pas annoncée.
+ */
 async function readBody(request: Request, maxBytes: number): Promise<string | null | Response> {
   if (!request.body) return null;
+  const tooBig = () => failure(413, "trop_gros", "Ce contenu est trop volumineux.");
+  if (Number(request.headers.get("Content-Length") ?? "0") > maxBytes) return tooBig();
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return tooBig();
+    }
+    chunks.push(value);
+  }
+  // Une requête sans contenu (une suppression, par exemple) peut arriver avec un corps vide.
+  if (size === 0) return null;
+
   const type = request.headers.get("Content-Type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) {
     return failure(415, "invalide", "Format de requête non accepté.");
   }
-  const declared = Number(request.headers.get("Content-Length") ?? "0");
-  if (declared > maxBytes) return failure(413, "trop_gros", "Ce contenu est trop volumineux.");
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > maxBytes) return failure(413, "trop_gros", "Ce contenu est trop volumineux.");
-  return bytes.byteLength === 0 ? null : new TextDecoder().decode(bytes);
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 async function handleApi(request: Request, env: Env): Promise<Response> {

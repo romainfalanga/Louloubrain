@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { admin, Browser, member, ORIGIN, randomKey, SETUP_TOKEN, topic, unique } from "./helpers";
 
@@ -148,6 +149,54 @@ describe("protection contre les requêtes d'un autre site", () => {
     expect(form.status).toBe(415);
     const huge = await account.browser.post(`/api/topics/${subject.slug}/nodes`, { body: "a".repeat(80_000) });
     expect(huge.status).toBe(413);
+  });
+
+  it("accepte une requête sans contenu qui arrive avec un corps vide", async () => {
+    const account = await member();
+    const owner = await admin();
+    const subject = await topic(owner);
+    const created = await account.browser.post(`/api/topics/${subject.slug}/nodes`, { body: "Un texte à supprimer ensuite." });
+    expect(created.status).toBe(200);
+    // Certains intermédiaires transmettent une suppression avec un corps vide plutôt que sans corps du tout.
+    const response = await exports.default.fetch(
+      new Request(`${ORIGIN}/api/nodes/${created.data.id}`, {
+        method: "DELETE",
+        headers: { Origin: ORIGIN, Cookie: account.browser.cookie ?? "", "CF-Connecting-IP": account.browser.ip },
+        body: new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("arrête la lecture d'un corps trop gros dont la taille n'est pas annoncée", async () => {
+    const account = await member();
+    const owner = await admin();
+    const subject = await topic(owner);
+    let sent = 0;
+    const response = await exports.default.fetch(
+      new Request(`${ORIGIN}/api/topics/${subject.slug}/nodes`, {
+        method: "POST",
+        headers: {
+          Origin: ORIGIN,
+          Cookie: account.browser.cookie ?? "",
+          "CF-Connecting-IP": account.browser.ip,
+          "Content-Type": "application/json",
+        },
+        body: new ReadableStream({
+          pull(controller) {
+            // Un flux sans fin : seule la limite de taille peut arrêter la lecture.
+            sent += 16_384;
+            controller.enqueue(new Uint8Array(16_384).fill(97));
+          },
+        }),
+      }),
+    );
+    expect(response.status).toBe(413);
+    expect(sent).toBeLessThan(200_000);
   });
 });
 
