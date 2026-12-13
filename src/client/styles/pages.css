@@ -202,6 +202,17 @@ html:has(.app-fill) body {
   font-weight: 600;
   letter-spacing: 0.01em;
 }
+/* Le bouton de connexion de l'en-tête reste fin. Sa zone sensible, plus haute que son dessin, reste facile à toucher. */
+.site-nav .btn-small {
+  position: relative;
+  min-height: 34px;
+  padding: 3px 16px;
+}
+.site-nav .btn-small::after {
+  position: absolute;
+  inset: -6px -2px;
+  content: "";
+}
 .site-nav {
   display: flex;
   align-items: center;

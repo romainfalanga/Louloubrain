@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { excerpt } from "../../shared/text";
 import type { TopicDTO } from "../../shared/types";
 import { ArrowRightIcon, BranchIcon, PenIcon, PlusIcon, Sparkle } from "../components/icons";
-import { Button, Chip, EmptyState, LinkButton, Notice, Spinner, WindowCard } from "../components/ui";
+import { Button, Chip, EmptyState, LinkButton, Notice, Spinner } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { count, timeAgo, typo } from "../lib/format";
 import { Link } from "../lib/router";
@@ -169,29 +169,32 @@ function TopicCard({ topic }: { topic: TopicDTO }) {
   const href = `/sujet/${topic.slug}`;
   const draft = topic.status === "draft";
   return (
-    <WindowCard name={draft ? "brouillon.txt" : "sujet.txt"} className="topic-card">
-      <div className="topic-card-top">
-        <Chip kind={draft ? "warn" : "ok"}>{draft ? "Brouillon" : "Sujet ouvert"}</Chip>
-        {topic.premoderated && <Chip kind="plain">Textes relus avant publication</Chip>}
+    // Une carte simple, sans barre de fenêtre : le titre du sujet suffit.
+    <section className="window topic-card">
+      <div className="window-body">
+        <div className="topic-card-top">
+          <Chip kind={draft ? "warn" : "ok"}>{draft ? "Brouillon" : "Sujet ouvert"}</Chip>
+          {topic.premoderated && <Chip kind="plain">Textes relus avant publication</Chip>}
+        </div>
+        <h3 className="topic-card-title">
+          <Link href={href}>{typo(topic.title)}</Link>
+        </h3>
+        {topic.intro && <p className="topic-card-intro">{excerpt(topic.intro, 220)}</p>}
+        <ul className="topic-stats">
+          <li>
+            <PenIcon size={18} /> {count(topic.reflections, "réflexion")}
+          </li>
+          <li>
+            <BranchIcon size={18} /> {count(topic.replies, "rebond")}
+          </li>
+          {topic.lastActivityAt && <li>Dernière activité {timeAgo(topic.lastActivityAt)}</li>}
+        </ul>
+        <div className="topic-card-actions">
+          <LinkButton href={href} variant="primary" icon={<ArrowRightIcon size={18} />}>
+            {draft ? "Ouvrir le brouillon" : "Participer"}
+          </LinkButton>
+        </div>
       </div>
-      <h3 className="topic-card-title">
-        <Link href={href}>{typo(topic.title)}</Link>
-      </h3>
-      {topic.intro && <p className="topic-card-intro">{excerpt(topic.intro, 220)}</p>}
-      <ul className="topic-stats">
-        <li>
-          <PenIcon size={18} /> {count(topic.reflections, "réflexion")}
-        </li>
-        <li>
-          <BranchIcon size={18} /> {count(topic.replies, "rebond")}
-        </li>
-        {topic.lastActivityAt && <li>Dernière activité {timeAgo(topic.lastActivityAt)}</li>}
-      </ul>
-      <div className="topic-card-actions">
-        <LinkButton href={href} variant="primary" icon={<ArrowRightIcon size={18} />}>
-          {draft ? "Ouvrir le brouillon" : "Participer"}
-        </LinkButton>
-      </div>
-    </WindowCard>
+    </section>
   );
 }
