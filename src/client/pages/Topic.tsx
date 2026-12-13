@@ -1,57 +1,39 @@
-/** Pages d'un sujet : la liste des réflexions, la vue d'un texte avec ses rebonds, et l'arbre. */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ancestorsOf } from "../../shared/tree";
-import { excerpt } from "../../shared/text";
-import type { Anchor, NodeDTO } from "../../shared/types";
-import {
-  ArrowLeftIcon,
-  BranchIcon,
-  PenIcon,
-  Sparkle,
-  TreeIcon,
-  UsersIcon,
-} from "../components/icons";
-import { anchorsOf, HeartButton, NodeCard, NodeChips, NodeMeta, nodeHeading, nodeHref, useNodeMenu } from "../components/NodeCard";
-import { SelectableText, type AnchoredRebound } from "../components/SelectableText";
+/**
+ * Page d'un sujet : le sujet et son arbre. L'arbre est la vue principale : on y voit à quoi chaque texte
+ * répond, on choisit un texte pour le lire, et on réagit depuis le panneau de lecture.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftIcon, InfoIcon, PenIcon } from "../components/icons";
+import { nodeHeading } from "../components/node";
+import { ReaderBody, ReaderHead } from "../components/Reader";
+import { Sheet, sheetHeights, type Snap } from "../components/Sheet";
 import { TopicUIProvider, useTopicUI } from "../components/topic-ui";
-import {
-  Avatar,
-  Button,
-  Chip,
-  EmptyState,
-  LinkButton,
-  ListMore,
-  Menu,
-  Notice,
-  Segmented,
-  Spinner,
-  WindowCard,
-} from "../components/ui";
-import { count, longDate, quoted, typo } from "../lib/format";
-import { PAGE_SIZE, useProgressive } from "../lib/progressive";
-import { Link, navigate, useLocation } from "../lib/router";
+import { TreeCanvas } from "../components/TreeCanvas";
+import { Button, Chip, EmptyState, LinkButton, Notice, Spinner } from "../components/ui";
+import { count, typo } from "../lib/format";
+import { useMediaQuery } from "../lib/media";
+import { closeReading, openReading, ROOT_ID } from "../lib/paths";
+import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import { TopicStore, useTopicVersion } from "../lib/topic-store";
 import { useTitle } from "../lib/use-title";
 
-const TreeView = lazy(() => import("./TreeView"));
-
-export type TopicView = { kind: "list" } | { kind: "node"; id: string } | { kind: "tree" };
-
-/** Titre de l'onglet : le sujet, précédé du texte ou de la vue en cours. */
-function tabTitle(store: TopicStore, view: TopicView): string {
+/** Titre de l'onglet : le sujet, précédé du texte en cours de lecture. */
+function tabTitle(store: TopicStore, selected: string | null): string {
   const topic = store.topic;
   if (!topic) return "Sujet";
-  if (view.kind === "tree") return `Arbre · ${topic.title}`;
-  if (view.kind === "node") {
-    const node = store.tree().byId.get(view.id);
+  if (selected && selected !== ROOT_ID) {
+    const node = store.tree().byId.get(selected);
     if (node) return `${nodeHeading(node)} · ${topic.title}`;
   }
   return topic.title;
 }
 
-export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
+/**
+ * @param selected Ce qui est ouvert en lecture : un texte, la présentation du sujet (ROOT_ID), ou rien.
+ */
+export function TopicPages({ slug, selected }: { slug: string; selected: string | null }) {
   const { user, patchUser } = useSession();
   const toast = useToast();
   const latest = useRef({ user, patchUser, toast });
@@ -65,7 +47,7 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
           const { user: me, patchUser: patch, toast: notify } = latest.current;
           notify(`${node.author?.pseudo ?? "Quelqu'un"} vient de rebondir sur ton texte.`, "info", {
             label: "Voir",
-            run: () => navigate(nodeHref(slug, node.id)),
+            run: () => openReading(slug, node.id),
           });
           if (me) patch({ unread: me.unread + 1 });
         },
@@ -88,7 +70,7 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
   }, [userId, store]);
 
   useTopicVersion(store);
-  useTitle(tabTitle(store, view));
+  useTitle(tabTitle(store, selected));
 
   if (store.phase === "loading") {
     return (
@@ -124,26 +106,14 @@ export function TopicPages({ slug, view }: { slug: string; view: TopicView }) {
 
   return (
     <TopicUIProvider store={store}>
-      {view.kind === "list" && <TopicHome />}
-      {view.kind === "node" && <NodeView id={view.id} />}
-      {view.kind === "tree" && (
-        <Suspense
-          fallback={
-            <div className="page">
-              <Spinner label="Chargement de l'arbre" />
-            </div>
-          }
-        >
-          <TreeView />
-        </Suspense>
-      )}
+      <Workspace selected={selected} />
     </TopicUIProvider>
   );
 }
 
 /* ---- Bandeaux d'état du sujet ---- */
 
-export function TopicBanners() {
+function TopicBanners() {
   const { store } = useTopicUI();
   const topic = store.topic!;
   // Une coupure de quelques secondes ne mérite pas d'alerter : on attend avant de l'afficher.
@@ -172,411 +142,236 @@ export function TopicBanners() {
   );
 }
 
-/* ---- Liste des réflexions d'un sujet ---- */
+/* ---- L'espace de travail : la barre du sujet, l'arbre, et la lecture posée dessus ---- */
 
-type RootSort = "recent" | "hearts" | "active";
+const HINT_KEY = "louloubrain:arbre-compris";
 
-function TopicHome() {
+function hintSeen(): boolean {
+  try {
+    return window.localStorage.getItem(HINT_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+function Workspace({ selected }: { selected: string | null }) {
   const ui = useTopicUI();
   const { store } = ui;
-  const { user } = useSession();
   const topic = store.topic!;
-  const tree = store.tree();
+  const index = store.tree();
   const stats = store.stats();
-  const [sort, setSort] = useState<RootSort>("recent");
-  const [passage, setPassage] = useState<string[] | null>(null);
-  const version = store.getVersion();
+  // Sur un écran étroit, la lecture s'ouvre dans une feuille qui monte du bas, et l'arbre garde toute la largeur.
+  const compact = useMediaQuery("(max-width: 760px)");
+  const shell = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement | null>(null);
+  const sideScroll = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
+  const [snap, setSnap] = useState<Snap>("half");
+  const [memory] = useState(() => new Map<string, number>());
+  const [hint, setHint] = useState(() => !hintSeen());
+  const byKeyboard = useRef(false);
 
-  const roots = tree.children.get(null);
-  const introAnchors = useMemo(() => anchorsOf(roots), [roots]);
-  const activeIds = useMemo(() => new Set(passage ?? []), [passage]);
+  // La taille du cadre de l'arbre : la feuille de lecture et le cadrage en dépendent.
+  useLayoutEffect(() => {
+    const element = shell.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setFrame((current) => (current && current.width === width && current.height === height ? current : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
-  // La contribution qu'on vient de publier doit être visible, quel que soit le tri en cours.
+  const select = useCallback(
+    (id: string, keyboard = false) => {
+      byKeyboard.current = keyboard;
+      openReading(store.slug, id);
+    },
+    [store.slug],
+  );
+
+  // Choisir un texte ouvre la feuille à mi-hauteur. Ensuite, elle garde la hauteur qu'on lui a donnée.
+  // Quand l'écran est trop bas pour partager la place (téléphone couché), elle s'ouvre en entier.
+  const short = frame !== null && frame.height < 420;
+  const before = useRef<string | null>(null);
   useEffect(() => {
-    if (ui.flashId && roots?.some((node) => node.id === ui.flashId)) {
-      setSort("recent");
-      setPassage(null);
+    const was = before.current;
+    before.current = selected;
+    if (was === selected || selected === null) return;
+    setSnap((current) => (short ? "full" : was === null || current === "peek" ? "half" : current));
+    if (hint) {
+      setHint(false);
+      try {
+        window.localStorage.setItem(HINT_KEY, "1");
+      } catch {
+        // Sans stockage, le conseil reviendra à la prochaine visite : sans gravité.
+      }
     }
-  }, [ui.flashId, roots]);
+  }, [selected, hint, short]);
 
-  const shown = useMemo(() => {
-    let list = [...(roots ?? [])];
-    if (passage) list = list.filter((node) => passage.includes(node.id));
-    const replies = (node: NodeDTO) => tree.descendants.get(node.id) ?? 0;
-    if (sort === "recent") list.sort((a, b) => b.createdAt - a.createdAt);
-    if (sort === "hearts") list.sort((a, b) => b.hearts - a.hearts || b.createdAt - a.createdAt);
-    if (sort === "active") list.sort((a, b) => replies(b) - replies(a) || b.createdAt - a.createdAt);
-    return list;
-    // version : la liste dépend de l'état du sujet, qui change sans que ces références changent.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots, passage, sort, tree, version]);
+  // Une carte activée au clavier : la lecture reçoit le focus, pour ne pas avoir à traverser tout l'arbre.
+  useEffect(() => {
+    if (!selected || !byKeyboard.current) return;
+    byKeyboard.current = false;
+    panel.current?.focus();
+  }, [selected]);
 
-  // Un sujet peut recevoir des centaines de réflexions : on n'en dessine qu'une page à la fois.
-  const paged = useProgressive(shown, ui.pages, `sujet|${sort}|${passage?.join(",") ?? ""}`, ui.flashId);
+  // Panneau de côté : en revenant sur un texte, on reprend la lecture où on l'avait laissée.
+  useEffect(() => {
+    if (selected && sideScroll.current) sideScroll.current.scrollTop = memory.get(selected) ?? 0;
+  }, [selected, memory, compact]);
 
-  const passageQuote = passage ? (roots?.find((node) => node.id === passage[0])?.anchor?.quote ?? null) : null;
+  const close = useCallback(() => {
+    const id = selected;
+    closeReading(store.slug);
+    if (!id) return;
+    // Le focus retourne sur la carte qu'on lisait.
+    window.setTimeout(() => {
+      shell.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"] .tree-card-main`)?.focus({ preventScroll: true });
+    }, 60);
+  }, [selected, store.slug]);
+
+  // Échap ferme la lecture, que le focus soit dans le panneau ou resté sur l'arbre.
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Une fenêtre, un menu ou la liste des rebonds d'un passage est ouvert : Échap le ferme d'abord.
+      if (document.querySelector("dialog[open], .menu-list, .passage-pop")) return;
+      // Un passage est sélectionné : Échap abandonne d'abord la sélection.
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && document.querySelector(".pick-pop, .pick-bar")) {
+        selection.removeAllRanges();
+        return;
+      }
+      close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selected, close]);
+
+  // Plein écran : toute la page y passe (les fenêtres d'écriture et les messages restent visibles), l'en-tête se retire.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFull(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    };
+  }, []);
+  const fullscreen =
+    document.fullscreenEnabled === true
+      ? {
+          active: full,
+          toggle: () => {
+            if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+            else void document.documentElement.requestFullscreen().catch(() => undefined);
+          },
+        }
+      : null;
+
+  const heights = sheetHeights(frame?.height ?? 0);
+  const coverKey = `${selected ? "ouvert" : "fermé"}|${compact ? `${snap}:${heights[snap]}` : "côté"}|${frame?.width ?? 0}x${frame?.height ?? 0}`;
+  const canPropose = ui.canWrite;
+  const propose = () => ui.compose({ parent: null, anchor: null });
 
   return (
-    <div className="page topic-page">
+    <div className={compact ? "workspace workspace-compact" : "workspace"}>
       <TopicBanners />
-      <WindowCard name="sujet.txt" className="topic-head">
-        <div className="topic-kicker">
-          <Chip kind={topic.status === "open" ? "ok" : topic.status === "closed" ? "plain" : "warn"}>
-            {topic.status === "open" ? "Sujet ouvert" : topic.status === "closed" ? "Sujet clos" : "Brouillon"}
-          </Chip>
-          <span>
-            Lancé {topic.author ? `par ${topic.author.pseudo} ` : ""}le {longDate(topic.createdAt)}
-          </span>
-        </div>
-        <h1 className="topic-title">{typo(topic.title)}</h1>
-        {topic.intro && (
-          <SelectableText
-            className="topic-intro"
-            text={topic.intro}
-            anchors={introAnchors}
-            activeIds={activeIds}
-            pickLabel="Réagir à ce passage"
-            onPick={ui.canWrite ? (anchor: Anchor) => ui.compose({ parent: null, anchor }) : undefined}
-            onMarkClick={(ids) => setPassage(ids)}
-          />
-        )}
-        <ul className="topic-stats">
-          <li>
-            <PenIcon size={18} /> {count(stats.reflections, "réflexion")}
-          </li>
-          <li>
-            <BranchIcon size={18} /> {count(stats.replies, "rebond")}
-          </li>
-          {store.online > 0 && (
-            <li>
-              <UsersIcon size={18} /> {count(store.online, "personne")} en ligne
-            </li>
+      {/* Un seul cadre : la barre du sujet, et l'arbre qui occupe tout le reste. */}
+      <div className="board">
+        <header className="topic-bar">
+          <Link href="/" className="topic-back" aria-label="Tous les sujets" title="Tous les sujets">
+            <ArrowLeftIcon size={20} />
+          </Link>
+          <div className="topic-bar-main">
+            <h1 className="topic-bar-title">{typo(topic.title)}</h1>
+            <p className="topic-bar-stats">
+              {topic.status !== "open" && (
+                <Chip kind={topic.status === "closed" ? "plain" : "warn"}>{topic.status === "closed" ? "Clos" : "Brouillon"}</Chip>
+              )}
+              <span className="topic-stat">{count(stats.reflections, "réflexion")}</span>
+              <span className="topic-stat">{count(stats.replies, "rebond")}</span>
+              {store.online > 0 && <span className="topic-stat topic-stat-online">{store.online} en ligne</span>}
+            </p>
+          </div>
+          <div className="topic-bar-actions">
+            <button
+              type="button"
+              className="topic-about"
+              aria-pressed={selected === ROOT_ID}
+              title="Lire la présentation du sujet"
+              onClick={() => (selected === ROOT_ID ? close() : select(ROOT_ID))}
+            >
+              <InfoIcon size={20} />
+              <span>Présentation</span>
+            </button>
+            {canPropose && !compact && (
+              <Button variant="primary" icon={<PenIcon size={19} />} onClick={propose}>
+                Proposer une réflexion
+              </Button>
+            )}
+          </div>
+        </header>
+
+        <div className="tree-shell" ref={shell}>
+          {frame && (
+            <TreeCanvas
+              topic={topic}
+              index={index}
+              selected={selected}
+              onSelect={select}
+              flashId={ui.flashId}
+              compact={compact}
+              cover={panel}
+              coverKey={coverKey}
+              reserve={compact && canPropose ? 72 : 0}
+              reserveTop={compact ? 54 : 0}
+              fullscreen={fullscreen}
+            />
           )}
-        </ul>
-        <div className="topic-actions">
-          {ui.canWrite && (
-            <Button variant="primary" icon={<PenIcon size={19} />} onClick={() => ui.compose({ parent: null, anchor: null })}>
+
+          {index.byId.size === 0 && <p className="tree-empty">L'arbre poussera dès la première réflexion. ( ˶ˆᗜˆ˵ )</p>}
+          {hint && !selected && index.byId.size > 0 && (
+            <p className="tree-hint">{compact ? "Touche un texte pour le lire et y réagir." : "Clique sur un texte pour le lire et y réagir."}</p>
+          )}
+
+          {compact && canPropose && !selected && (
+            <Button variant="primary" className="tree-fab" icon={<PenIcon size={19} />} onClick={propose}>
               Proposer une réflexion
             </Button>
           )}
-          <LinkButton href={`/sujet/${store.slug}/arbre`} icon={<TreeIcon size={19} />}>
-            Voir l'arbre
-          </LinkButton>
-          {user?.role === "admin" && (
-            <LinkButton href={`/admin/sujets?modifier=${topic.id}`} variant="ghost" small>
-              Modifier le sujet
-            </LinkButton>
+
+          {selected && frame && compact && (
+            <Sheet
+              ref={panel}
+              label="Lecture"
+              snap={snap}
+              heights={heights}
+              onSnap={setSnap}
+              onClose={close}
+              contentKey={selected}
+              memory={memory}
+              head={<ReaderHead selected={selected} onClose={close} />}
+            >
+              <ReaderBody selected={selected} />
+            </Sheet>
+          )}
+          {selected && frame && !compact && (
+            <aside className="reader-side" aria-label="Lecture" ref={panel} tabIndex={-1}>
+              <ReaderHead selected={selected} onClose={close} />
+              <div className="reader-scroll" ref={sideScroll} onScroll={(event) => memory.set(selected, event.currentTarget.scrollTop)}>
+                <ReaderBody selected={selected} />
+              </div>
+            </aside>
           )}
         </div>
-      </WindowCard>
-
-      {ui.canWrite && topic.intro && (
-        <p className="tip">
-          <Sparkle size={16} /> Tu peux sélectionner un passage d'un texte pour y réagir précisément.
-        </p>
-      )}
-
-      <section className="section" aria-labelledby="reflexions-titre">
-        <div className="section-head">
-          <h2 id="reflexions-titre">Réflexions</h2>
-          <Segmented<RootSort>
-            label="Trier les réflexions"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "recent", label: "Récentes" },
-              { value: "hearts", label: "Soutenues" },
-              { value: "active", label: "Discutées" },
-            ]}
-          />
-        </div>
-        {passage && (
-          <div className="filter-note">
-            <span>
-              Réflexions sur le passage <q>{excerpt(passageQuote ?? "", 80)}</q>
-            </span>
-            <Button small variant="soft" onClick={() => setPassage(null)}>
-              Tout afficher
-            </Button>
-          </div>
-        )}
-        {shown.length === 0 ? (
-          <EmptyState face="( ˶ˆᗜˆ˵ )" title="Aucune réflexion pour le moment">
-            {ui.canWrite ? (
-              <>
-                <p>Lance-toi. La première réflexion ouvre la discussion.</p>
-                <Button variant="primary" onClick={() => ui.compose({ parent: null, anchor: null })}>
-                  Proposer une réflexion
-                </Button>
-              </>
-            ) : (
-              <p>Ce sujet n'a reçu aucun texte.</p>
-            )}
-          </EmptyState>
-        ) : (
-          <>
-            <div className="node-list">
-              {paged.visible.map((node) => (
-                <NodeCard key={node.id} node={node} />
-              ))}
-            </div>
-            <ListMore remaining={paged.remaining} step={PAGE_SIZE} noun="réflexion" more={paged.more} end={paged.end} />
-          </>
-        )}
-      </section>
-    </div>
-  );
-}
-
-/* ---- Vue d'un texte et de ses rebonds ---- */
-
-type ReboundFilter = { kind: "all" } | { kind: "whole" } | { kind: "passage"; ids: string[] };
-type ReboundSort = "order" | "hearts";
-
-function NodeView({ id }: { id: string }) {
-  const ui = useTopicUI();
-  const { store } = ui;
-  const topic = store.topic!;
-  const tree = store.tree();
-  const node = tree.byId.get(id);
-  const [filter, setFilter] = useState<ReboundFilter>({ kind: "all" });
-  const [sort, setSort] = useState<ReboundSort>("order");
-  const [hovered, setHovered] = useState<string | null>(null);
-  const reboundsRef = useRef<HTMLElement>(null);
-
-  // En changeant de texte, on repart d'une liste complète. Si l'on arrive par un passage surligné
-  // (adresse en ?p=...), seuls les rebonds sur ce passage sont affichés.
-  const location = useLocation();
-  const wanted = location.query.get("p");
-  useEffect(() => {
-    const ids = wanted ? wanted.split(",").filter(Boolean) : [];
-    setFilter(ids.length > 0 ? { kind: "passage", ids } : { kind: "all" });
-    setHovered(null);
-  }, [id, wanted]);
-
-  /** Change de filtre. L'adresse ne garde pas un passage qu'on a quitté. */
-  const choose = (next: ReboundFilter) => {
-    if (wanted) navigate(location.path, { replace: true, keepScroll: true });
-    setFilter(next);
-  };
-
-  const children = node ? tree.children.get(node.id) : undefined;
-  const anchors = useMemo(() => anchorsOf(children), [children]);
-
-  useEffect(() => {
-    // Le rebond qu'on vient de publier doit être visible, quel que soit le filtre en cours.
-    if (ui.flashId && children?.some((child) => child.id === ui.flashId)) setFilter({ kind: "all" });
-  }, [ui.flashId, children]);
-
-  const activeIds = useMemo(() => {
-    if (hovered) return new Set([hovered]);
-    return new Set(filter.kind === "passage" ? filter.ids : []);
-  }, [hovered, filter]);
-
-  const all = children ?? [];
-  const whole = all.filter((child) => !child.anchor || child.anchor.start < 0);
-  let shown = filter.kind === "all" ? all : filter.kind === "whole" ? whole : all.filter((child) => filter.ids.includes(child.id));
-  if (sort === "hearts") shown = [...shown].sort((a, b) => b.hearts - a.hearts || a.createdAt - b.createdAt);
-  // Un texte très discuté peut recevoir beaucoup de rebonds : on n'en dessine qu'une page à la fois.
-  const listKey = `texte|${id}|${sort}|${filter.kind === "passage" ? filter.ids.join(",") : filter.kind}`;
-  const paged = useProgressive(shown, ui.pages, listKey, ui.flashId);
-
-  if (!node) {
-    return (
-      <div className="page">
-        <EmptyState page face="(・_・ヾ" title="Ce texte n'est plus disponible">
-          <p>Il a peut-être été supprimé ou masqué.</p>
-          <LinkButton href={`/sujet/${store.slug}`} variant="primary">
-            Retourner au sujet
-          </LinkButton>
-        </EmptyState>
       </div>
-    );
-  }
-
-  const trail = ancestorsOf(tree, node.id);
-  const parent = trail[trail.length - 1] ?? null;
-  const removed = node.status === "deleted";
-  const canRebound = ui.canWrite && node.status === "published";
-  // Les rebonds affichés ici répondent à ce texte. La branche compte aussi les rebonds sur ces rebonds.
-  const branch = tree.descendants.get(node.id) ?? 0;
-  const passageQuote = filter.kind === "passage" ? (all.find((child) => child.id === filter.ids[0])?.anchor?.quote ?? "") : "";
-
-  return (
-    <div className="page node-page">
-      <TopicBanners />
-      <nav className="trail" aria-label="Fil de la discussion">
-        <Link href={`/sujet/${store.slug}`} className="trail-topic">
-          <ArrowLeftIcon size={18} />
-          <span>{typo(topic.title)}</span>
-        </Link>
-        {trail.length > 0 && (
-          <ol className="trail-list">
-            {trail.map((ancestor, index) => {
-              const next = trail[index + 1] ?? node;
-              return (
-                <li key={ancestor.id}>
-                  <Link href={nodeHref(store.slug, ancestor.id)} className="trail-item">
-                    <Avatar pseudo={ancestor.author?.pseudo ?? null} size={26} />
-                    <span className="trail-text">
-                      <strong>{ancestor.author?.pseudo ?? "Texte supprimé"}</strong>
-                      <span>
-                        {next.anchor ? quoted(excerpt(next.anchor.quote, 90)) : excerpt(ancestor.body || "Texte supprimé", 90)}
-                      </span>
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </nav>
-
-      <h1 className="sr-only">{nodeHeading(node)}</h1>
-      <FocusCard
-        node={node}
-        parent={parent}
-        anchors={anchors}
-        activeIds={activeIds}
-        canRebound={canRebound}
-        onPassage={(ids) => {
-          choose({ kind: "passage", ids });
-          reboundsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}
-      />
-
-      {canRebound && (
-        <p className="tip">
-          <Sparkle size={16} /> Sélectionne un passage du texte pour l'approfondir, ou rebondis sur l'ensemble.
-        </p>
-      )}
-
-      <section className="section" ref={reboundsRef} aria-labelledby="rebonds-titre">
-        <div className="section-head">
-          <h2 id="rebonds-titre">
-            {count(all.length, "rebond")}
-            {branch > all.length && <small className="section-aside">{branch} dans toute la branche</small>}
-          </h2>
-          {all.length > 1 && (
-            <Segmented<ReboundSort>
-              label="Trier les rebonds"
-              value={sort}
-              onChange={setSort}
-              options={[
-                { value: "order", label: "Dans l'ordre" },
-                { value: "hearts", label: "Soutenus" },
-              ]}
-            />
-          )}
-        </div>
-        {all.length > 0 && anchors.length > 0 && (
-          <div className="filter-row" role="group" aria-label="Filtrer les rebonds">
-            <button type="button" className="filter-chip" aria-pressed={filter.kind === "all"} onClick={() => choose({ kind: "all" })}>
-              Tous ({all.length})
-            </button>
-            <button type="button" className="filter-chip" aria-pressed={filter.kind === "whole"} onClick={() => choose({ kind: "whole" })}>
-              Sur l'ensemble ({whole.length})
-            </button>
-            {filter.kind === "passage" && (
-              <button type="button" className="filter-chip" aria-pressed="true" onClick={() => choose({ kind: "all" })}>
-                Sur {quoted(excerpt(passageQuote, 48))} ×
-              </button>
-            )}
-          </div>
-        )}
-        {shown.length === 0 ? (
-          <EmptyState face="(づ｡◕‿‿◕｡)づ" title={all.length === 0 ? "Personne n'a encore rebondi" : "Aucun rebond ici"}>
-            {canRebound && all.length === 0 && <p>Sois la première personne à prolonger cette idée.</p>}
-            {removed && all.length === 0 && <p>Ce texte a été supprimé.</p>}
-          </EmptyState>
-        ) : (
-          <>
-            <div className="node-list">
-              {paged.visible.map((child) => (
-                <NodeCard key={child.id} node={child} onHover={child.anchor && child.anchor.start >= 0 ? setHovered : undefined} />
-              ))}
-            </div>
-            <ListMore remaining={paged.remaining} step={PAGE_SIZE} noun="rebond" more={paged.more} end={paged.end} />
-          </>
-        )}
-      </section>
     </div>
-  );
-}
-
-function FocusCard({
-  node,
-  parent,
-  anchors,
-  activeIds,
-  canRebound,
-  onPassage,
-}: {
-  node: NodeDTO;
-  parent: NodeDTO | null;
-  anchors: AnchoredRebound[];
-  activeIds: ReadonlySet<string>;
-  canRebound: boolean;
-  onPassage: (ids: string[]) => void;
-}) {
-  const ui = useTopicUI();
-  const menu = useNodeMenu(node);
-  const toast = useToast();
-  const removed = node.status === "deleted";
-  const isRoot = node.parentId === null;
-
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      toast("Lien copié.", "ok");
-    } catch {
-      toast("Impossible de copier le lien. Copie l'adresse de la page à la place.", "error");
-    }
-  };
-
-  return (
-    <WindowCard name={isRoot ? "reflexion.txt" : "rebond.txt"} className={`focus ${ui.flashId === node.id ? "node-card-flash" : ""}`}>
-      <header className="node-head">
-        <NodeMeta node={node} />
-        <Menu label="Actions sur ce texte" items={menu} />
-      </header>
-      <NodeChips node={node} />
-      {node.anchor && (
-        <div className="focus-quote">
-          <span className="focus-quote-label">
-            {isRoot ? "Sur ce passage de la présentation du sujet" : `Sur ce passage du texte de ${parent?.author?.pseudo ?? "quelqu'un"}`}
-          </span>
-          <blockquote className="quote">{node.anchor.quote}</blockquote>
-        </div>
-      )}
-      {removed ? (
-        <p className="node-removed">Ce texte a été supprimé par son auteur. Les rebonds qu'il avait reçus restent en place.</p>
-      ) : (
-        <SelectableText
-          className="focus-text"
-          text={node.body}
-          anchors={anchors}
-          activeIds={activeIds}
-          onPick={canRebound ? (anchor: Anchor) => ui.compose({ parent: node, anchor }) : undefined}
-          onMarkClick={onPassage}
-        />
-      )}
-      {!removed && (
-        <footer className="focus-foot">
-          <HeartButton node={node} />
-          {canRebound && (
-            <Button variant="primary" icon={<BranchIcon size={19} />} onClick={() => ui.compose({ parent: node, anchor: null })}>
-              Rebondir sur l'ensemble
-            </Button>
-          )}
-          <LinkButton href={`/sujet/${ui.store.slug}/arbre?c=${node.id}`} variant="ghost" small icon={<TreeIcon size={17} />}>
-            Voir dans l'arbre
-          </LinkButton>
-          <Button variant="ghost" small onClick={() => void copyLink()}>
-            Copier le lien
-          </Button>
-        </footer>
-      )}
-    </WindowCard>
   );
 }

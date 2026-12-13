@@ -15,7 +15,7 @@ import type {
   TopicStatus,
 } from "../../shared/types";
 import { CheckIcon, EyeIcon, EyeOffIcon, LogoMark, PenIcon, PlusIcon, TrashIcon } from "../components/icons";
-import { nodeHref } from "../components/NodeCard";
+import { nodeHref } from "../lib/paths";
 import {
   Author,
   Avatar,

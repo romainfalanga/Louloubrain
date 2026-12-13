@@ -30,8 +30,8 @@ interface Props {
   activeIds?: ReadonlySet<string>;
   /** Appelé quand un passage est choisi pour être approfondi. Sans cette fonction, la sélection ne propose rien. */
   onPick?: (anchor: Anchor) => void;
-  /** Appelé au clic sur un passage surligné, avec les rebonds qui le concernent. */
-  onMarkClick?: (ids: string[]) => void;
+  /** Appelé au clic sur un passage surligné, avec les rebonds qui le concernent et l'élément cliqué. */
+  onMarkClick?: (ids: string[], mark: HTMLElement) => void;
   pickLabel?: string;
   className?: string;
 }
@@ -95,12 +95,13 @@ export function SelectableText({
       frame = requestAnimationFrame(measure);
     };
     document.addEventListener("selectionchange", schedule);
-    window.addEventListener("scroll", schedule, { passive: true });
+    // Le texte défile dans son panneau de lecture, pas dans la page : on écoute tous les défilements.
+    window.addEventListener("scroll", schedule, { passive: true, capture: true });
     window.addEventListener("resize", schedule);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener("selectionchange", schedule);
-      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
     };
   }, [measure, canPick]);
@@ -130,16 +131,16 @@ export function SelectableText({
               tabIndex={onMarkClick ? 0 : undefined}
               aria-label={onMarkClick ? label : undefined}
               title={onMarkClick ? label : undefined}
-              onClick={() => {
+              onClick={(event) => {
                 // Si la personne est en train de sélectionner du texte, on ne la dérange pas.
                 const selection = window.getSelection();
                 if (selection && !selection.isCollapsed) return;
-                onMarkClick?.(segment.ids);
+                onMarkClick?.(segment.ids, event.currentTarget);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  onMarkClick?.(segment.ids);
+                  onMarkClick?.(segment.ids, event.currentTarget);
                 }
               }}
             >
