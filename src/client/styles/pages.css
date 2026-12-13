@@ -833,6 +833,13 @@ html:has(.app-fill) body {
   display: none;
 }
 
+/* Le pseudo se lit sous le début du texte, juste avant les compteurs. */
+.tree-card-main > .tree-card-head {
+  order: 2;
+}
+.tree-card-main > .tree-card-foot {
+  order: 3;
+}
 .tree-card-root {
   border-color: var(--framboise-deep);
   background: var(--framboise);
@@ -960,29 +967,31 @@ html:has(.app-fill) body {
   display: none;
 }
 .tree-far .tree-card-far {
-  display: -webkit-box;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   color: var(--ink-soft);
   font-size: var(--far-font);
   font-weight: 600;
   line-height: 1.2;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--far-lines);
-  line-clamp: var(--far-lines);
 }
+.tree-far .tree-card-far-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--far-text-lines);
+  line-clamp: var(--far-text-lines);
+}
+/* Le pseudo de la personne, sous le début de son texte. */
 .tree-far .tree-card-far b {
+  overflow: hidden;
   color: var(--ink);
   font-weight: 800;
-}
-/* Cartes étroites du téléphone : le nom tient sur sa propre ligne, coupé proprement s'il est trop long. */
-.tree-compact.tree-far .tree-card-far b {
-  display: block;
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tree-tight .tree-card-far b,
-.tree-compact.tree-tight .tree-card-far b {
+/* Quand il ne reste que deux ou trois lignes, elles vont au texte. */
+.tree-tight .tree-card-far b {
   display: none;
 }
 .tree-far .tree-card-kicker {

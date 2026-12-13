@@ -249,6 +249,8 @@ function rangeOf(element, wanted) {
 
 /** Sélectionne à la souris, comme le ferait une personne, le passage `quote` du texte désigné. */
 async function dragSelect(page, text, quote) {
+  // La lecture vient peut-être de s'ouvrir : on attend la fin de son animation, sinon le texte bouge sous la souris.
+  await sleep(350);
   const points = await text.first().evaluate((element, wanted) => {
     element.scrollIntoView({ block: "center", behavior: "instant" });
     const range = window.__rangeOf(element, wanted);

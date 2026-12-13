@@ -222,9 +222,12 @@ export function TreeCanvas({ topic, index, selected, onSelect, flashId, compact,
           element.classList.toggle("tree-far", far);
           // En vue d'ensemble, le texte des cartes garde la même taille à l'écran, quel que soit le zoom.
           const font = Math.min(52, FAR_TEXT / next.k);
-          const lines = Math.max(1, Math.floor((m.h - 16) / (font * 1.2)));
+          // Place réelle dans la carte : sa hauteur, moins la bordure et la marge intérieure, qui grandissent avec le texte.
+          const lines = Math.max(1, Math.floor((m.h - 2 * (font / 3 + font / 7)) / (font * 1.2)));
           element.style.setProperty("--far-font", `${font.toFixed(1)}px`);
           element.style.setProperty("--far-lines", String(lines));
+          // Le pseudo occupe la dernière ligne, sous le début du texte.
+          element.style.setProperty("--far-text-lines", String(lines < 4 ? lines : lines - 1));
           // Quand il ne reste que deux ou trois lignes, elles vont au texte : le nom de l'auteur se retire.
           element.classList.toggle("tree-tight", far && lines < 4);
         }
@@ -733,7 +736,8 @@ function TreeCard({
         </span>
         {/* Vue d'ensemble : quand l'arbre est trop petit pour être lu, chaque carte se résume à quelques mots en gros. */}
         <span className="tree-card-far" aria-hidden="true">
-          {!removed && node.author && <b>{node.author.pseudo}</b>} {body}
+          <span className="tree-card-far-text">{body}</span>
+          {!removed && node.author && <b>{node.author.pseudo}</b>}
         </span>
       </button>
       {canFold && (
