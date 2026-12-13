@@ -829,9 +829,6 @@ html:has(.app-fill) body {
   align-items: center;
   gap: 3px;
 }
-.tree-card-far {
-  display: none;
-}
 
 /* Le pseudo se lit sous le début du texte, juste avant les compteurs. */
 .tree-card-main > .tree-card-head {
@@ -948,79 +945,6 @@ html:has(.app-fill) body {
   min-width: 34px;
   height: 32px;
   font-size: 0.88rem;
-}
-
-/*
- * Vue d'ensemble : l'arbre est trop petit pour lire le détail des cartes.
- * Chacune n'affiche plus que le nom de l'auteur et le début du texte, à une taille qui reste la même à l'écran.
- */
-.tree-far .tree-card {
-  border-width: calc(var(--far-font) / 7);
-  border-radius: var(--far-font);
-}
-.tree-far .tree-card-main {
-  justify-content: center;
-  padding: calc(var(--far-font) / 3) calc(var(--far-font) / 2);
-  border-radius: calc(var(--far-font) * 0.85);
-}
-.tree-far .tree-card:not(.tree-card-root) .tree-card-main > :not(.tree-card-far) {
-  display: none;
-}
-.tree-far .tree-card-far {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  color: var(--ink-soft);
-  font-size: var(--far-font);
-  font-weight: 600;
-  line-height: 1.2;
-}
-.tree-far .tree-card-far-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--far-text-lines);
-  line-clamp: var(--far-text-lines);
-}
-/* Le pseudo de la personne, sous le début de son texte. */
-.tree-far .tree-card-far b {
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 800;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Quand il ne reste que deux ou trois lignes, elles vont au texte. */
-.tree-tight .tree-card-far b {
-  display: none;
-}
-.tree-far .tree-card-kicker {
-  display: none;
-}
-.tree-far .tree-card-title {
-  font-size: var(--far-font);
-  -webkit-line-clamp: var(--far-lines);
-  line-clamp: var(--far-lines);
-}
-.tree-far .tree-link {
-  stroke-width: calc(var(--far-font) / 6);
-}
-.tree-far .tree-link-lit {
-  stroke-width: calc(var(--far-font) / 4);
-}
-.tree-far .tree-card-selected {
-  box-shadow: 0 0 0 calc(var(--far-font) / 2.6) rgba(194, 48, 106, 0.34);
-}
-/* Le bouton grandit avec le texte, sans jamais dépasser l'écart qui sépare deux colonnes. */
-.tree-far .tree-fold {
-  min-width: min(calc(var(--far-font) * 1.7), var(--fold-max));
-  height: min(calc(var(--far-font) * 1.5), calc(var(--fold-max) * 0.9));
-  padding: 0 min(calc(var(--far-font) / 5), 4px);
-  border-width: min(calc(var(--far-font) / 7), 4px);
-  font-size: min(calc(var(--far-font) * 0.82), calc(var(--fold-max) * 0.5));
-}
-.tree-far .tree-fold::after {
-  inset: calc(var(--far-font) * -0.5);
 }
 
 .tree-tools {
@@ -1446,6 +1370,23 @@ html:has(.app-fill) body {
 }
 .auth-card .form > .btn {
   width: 100%;
+}
+/* L'autre chemin : créer un compte depuis la connexion, se connecter depuis l'inscription. */
+.auth-other {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 2px dashed var(--rose-200);
+  text-align: center;
+}
+.auth-other-btn {
+  width: 100%;
+}
+.auth-other p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-weight: 700;
 }
 .auth-switch {
   color: var(--ink-soft);
@@ -2072,20 +2013,16 @@ a.admin-row-title:hover {
 
 /* En-tête sur les écrans les plus étroits : les noms se retirent pour que tout tienne sur une ligne. */
 @media (max-width: 430px) {
-  .header-guest .brand-name,
   .header-staff .nav-account-name {
     display: none;
-  }
-  .header-guest .brand {
-    padding-right: 0;
   }
   .header-staff .nav-account {
     padding: 4px;
   }
 }
 @media (max-width: 380px) {
-  .header-staff .brand-name {
-    display: none;
+  .brand-name {
+    font-size: 1.1rem;
   }
   /* Les trois onglets du compte tiennent sur une ligne. */
   .account-page > .segmented .segmented-item {

@@ -115,7 +115,7 @@ function Header({ location }: { location: Location }) {
 
   return (
     <header className="site-header">
-      {/* Selon ce que l'en-tête contient, les noms se retirent plus ou moins tôt sur un écran étroit. */}
+      {/* Le nom du site reste toujours visible. Sur un écran étroit, c'est le nom du compte qui se retire. */}
       <div className={`site-header-inner ${user ? (isStaff(user) ? "header-staff" : "header-member") : "header-guest"}`}>
         <Link href="/" className="brand" aria-label="LoulouBrain, retour à l'accueil">
           {site.avatarUrl ? (
@@ -147,16 +147,10 @@ function Header({ location }: { location: Location }) {
               )}
             </Link>
           ) : site.needsSetup ? null : (
-            <>
-              <LinkButton href={loginHref(from)} small variant="ghost">
-                Connexion
-              </LinkButton>
-              {site.registration !== "closed" && (
-                <LinkButton href={loginHref(from, "inscription")} small variant="primary">
-                  S'inscrire
-                </LinkButton>
-              )}
-            </>
+            // Un seul bouton pour un visiteur : la page de connexion propose aussi de créer un compte.
+            <LinkButton href={loginHref(from)} small variant="primary">
+              Connexion
+            </LinkButton>
           )}
         </nav>
       </div>

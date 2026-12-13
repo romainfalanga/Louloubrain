@@ -125,9 +125,12 @@ export function Login() {
         </p>
       </details>
       {site.registration !== "closed" && (
-        <p className="auth-switch">
-          Pas encore de compte ? <Link href={withReturn("/inscription", back)}>Créer mon compte</Link>
-        </p>
+        <div className="auth-other">
+          <p>Pas encore de compte ?</p>
+          <LinkButton href={withReturn("/inscription", back)} variant="soft" className="auth-other-btn">
+            Créer mon compte
+          </LinkButton>
+        </div>
       )}
     </AuthPage>
   );
@@ -249,9 +252,12 @@ export function Register() {
           Créer mon compte
         </Button>
       </form>
-      <p className="auth-switch">
-        Tu as déjà un compte ? <Link href={withReturn("/connexion", back)}>Me connecter</Link>
-      </p>
+      <div className="auth-other">
+        <p>Tu as déjà un compte ?</p>
+        <LinkButton href={withReturn("/connexion", back)} variant="soft" className="auth-other-btn">
+          Me connecter
+        </LinkButton>
+      </div>
     </AuthPage>
   );
 }

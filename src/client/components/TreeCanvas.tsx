@@ -40,20 +40,12 @@ interface Metrics {
   /** Si ce nombre est donné, le zoom de départ est celui qui montre ce nombre de colonnes (sans dépasser `start`). */
   columns: number;
 }
-const WIDE: Metrics = { w: 240, h: 124, gapX: 56, gapY: 16, margin: 28, floor: 0.5, start: 0.7, columns: 0 };
-/** Sur un téléphone : des cartes plus étroites et plus hautes. On voit d'emblée trois colonnes : le sujet, les réflexions, leurs rebonds. */
-const NARROW: Metrics = { w: 168, h: 150, gapX: 40, gapY: 12, margin: 12, floor: 0.5, start: 0.78, columns: 3 };
+const WIDE: Metrics = { w: 240, h: 124, gapX: 56, gapY: 16, margin: 28, floor: 0.8, start: 0.9, columns: 0 };
+/** Sur un téléphone : des cartes plus étroites et plus hautes. On voit d'emblée deux colonnes, à une taille lisible. */
+const NARROW: Metrics = { w: 168, h: 150, gapX: 40, gapY: 12, margin: 12, floor: 0.8, start: 1, columns: 2 };
 
 const MIN_ZOOM = 0.14;
 const MAX_ZOOM = 1.6;
-/**
- * En dessous de ce zoom, le détail d'une carte devient illisible. Elle passe alors en vue d'ensemble :
- * le nom de l'auteur et le début du texte, écrits d'autant plus gros que l'arbre est petit,
- * pour garder la même taille à l'écran.
- */
-const FAR_ZOOM = 0.8;
-/** Taille à l'écran du texte d'une carte en vue d'ensemble, en pixels. */
-const FAR_TEXT = 12.5;
 
 interface Datum {
   id: string;
@@ -206,7 +198,6 @@ export function TreeCanvas({ topic, index, selected, onSelect, flashId, compact,
   /** Déplace la carte. Avec `glide`, le mouvement est animé : réservé aux déplacements que la personne n'a pas faits elle-même. */
   const applyView = useCallback(
     (next: View, glide = false) => {
-      const scaled = next.k !== view.current.k;
       view.current = next;
       const element = canvas.current;
       if (element) {
@@ -217,20 +208,6 @@ export function TreeCanvas({ topic, index, selected, onSelect, flashId, compact,
           glideTimer.current = window.setTimeout(() => element.classList.remove("tree-gliding"), 320);
         }
         element.classList.toggle("tree-gliding", glide);
-        const far = next.k < FAR_ZOOM;
-        if (far !== element.classList.contains("tree-far") || (far && scaled) || !element.style.transform) {
-          element.classList.toggle("tree-far", far);
-          // En vue d'ensemble, le texte des cartes garde la même taille à l'écran, quel que soit le zoom.
-          const font = Math.min(52, FAR_TEXT / next.k);
-          // Place réelle dans la carte : sa hauteur, moins la bordure et la marge intérieure, qui grandissent avec le texte.
-          const lines = Math.max(1, Math.floor((m.h - 2 * (font / 3 + font / 7)) / (font * 1.2)));
-          element.style.setProperty("--far-font", `${font.toFixed(1)}px`);
-          element.style.setProperty("--far-lines", String(lines));
-          // Le pseudo occupe la dernière ligne, sous le début du texte.
-          element.style.setProperty("--far-text-lines", String(lines < 4 ? lines : lines - 1));
-          // Quand il ne reste que deux ou trois lignes, elles vont au texte : le nom de l'auteur se retire.
-          element.classList.toggle("tree-tight", far && lines < 4);
-        }
         element.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.k})`;
       }
       setZoomLabel(Math.round(next.k * 100));
@@ -733,11 +710,6 @@ function TreeCard({
           </span>
           {node.status === "pending" && <span>en attente</span>}
           {node.status === "hidden" && <span>masqué</span>}
-        </span>
-        {/* Vue d'ensemble : quand l'arbre est trop petit pour être lu, chaque carte se résume à quelques mots en gros. */}
-        <span className="tree-card-far" aria-hidden="true">
-          <span className="tree-card-far-text">{body}</span>
-          {!removed && node.author && <b>{node.author.pseudo}</b>}
         </span>
       </button>
       {canFold && (
