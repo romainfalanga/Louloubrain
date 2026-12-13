@@ -204,6 +204,25 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+/** La présentation du sujet : un « i » dans un rond. */
+export function InfoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5.500M12 7.600v.1" />
+    </Svg>
+  );
+}
+
+/** Agrandir l'arbre à tout l'écran. */
+export function ExpandIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M14 4h6v6M20 4l-6.500 6.500M10 20H4v-6M4 20l6.500-6.500" />
+    </Svg>
+  );
+}
+
 export function QuoteIcon(props: IconProps) {
   return (
     <Svg {...props} fill="currentColor" stroke="none">

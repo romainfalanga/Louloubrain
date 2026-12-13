@@ -174,7 +174,36 @@ function equal(actual, expected, what) {
 const go = (page, path) => page.goto(BASE + path, { waitUntil: "domcontentloaded" });
 const toast = (page, text) => see(page.locator(".toast", { hasText: text }), `le message « ${text} »`);
 const dialog = (page, title) => page.locator("dialog[open]", { has: page.locator(".dialog-title", { hasText: title }) });
-const card = (page, text) => page.locator(".node-card", { hasText: text });
+/** La lecture ouverte : panneau de côté sur un grand écran, feuille du bas sur un téléphone. */
+const reader = (page) => page.locator(".reader-side, .sheet");
+/** Un rebond (ou une réflexion) dans la liste de la lecture. Les listes n'affichent que le début des textes. */
+const reply = (page, text) => page.locator(".reply", { hasText: text.slice(0, 40) });
+/** Une carte de l'arbre. */
+const treeCard = (page, text) => page.locator(".tree-card", { hasText: text.slice(0, 24) });
+const nodeOf = (page) => pathOf(page).split("/c/")[1] ?? "";
+
+/** L'arbre glisse un instant quand la lecture s'ouvre ou se ferme : on attend qu'il soit posé. */
+async function settled(page) {
+  await page.locator(".tree-canvas").waitFor({ state: "attached" });
+  await page.waitForFunction(() => !document.querySelector(".tree-canvas.tree-gliding"));
+  await sleep(120);
+}
+
+/** Choisit une carte de l'arbre, après l'avoir cadré en entier pour qu'elle soit à l'écran. */
+async function pick(page, text) {
+  await settled(page);
+  await page.getByRole("button", { name: "Voir tout l'arbre" }).click();
+  await settled(page);
+  await treeCard(page, text).locator(".tree-card-main").click();
+  await see(reader(page), "la lecture ouverte");
+  await settled(page);
+}
+
+/** Attend que la lecture montre un autre texte que `previous`, et renvoie son identifiant. */
+async function moved(page, previous, what) {
+  await until(what, () => nodeOf(page) !== "" && nodeOf(page) !== previous);
+  return nodeOf(page);
+}
 const pathOf = (page) => new URL(page.url()).pathname;
 
 async function menu(scope, label, item) {
@@ -220,6 +249,8 @@ function rangeOf(element, wanted) {
 
 /** Sélectionne à la souris, comme le ferait une personne, le passage `quote` du texte désigné. */
 async function dragSelect(page, text, quote) {
+  // La lecture vient peut-être de s'ouvrir : on attend la fin de son animation, sinon le texte bouge sous la souris.
+  await sleep(350);
   const points = await text.first().evaluate((element, wanted) => {
     element.scrollIntoView({ block: "center", behavior: "instant" });
     const range = window.__rangeOf(element, wanted);
@@ -276,7 +307,7 @@ async function api(session, method, path, data) {
 
 const steps = [];
 const step = (title, action) => steps.push({ title, action });
-const state = { slug: "", topicId: "", registration: "open", anaNode: "", bobNode: "", created: [] };
+const state = { slug: "", topicId: "", registration: "open", anaNode: "", bobNode: "", wholeNode: "", deepNode: "", created: [] };
 let admin, ana, bob, visitor;
 
 step("L'accueil s'affiche et l'équipe se connecte", async () => {
@@ -344,7 +375,7 @@ step("L'équipe crée un sujet et l'ouvre", async () => {
   await until("l'arrivée sur le sujet", () => pathOf(admin.page).startsWith("/sujet/"));
   state.slug = pathOf(admin.page).split("/")[2];
   await see(admin.page.getByRole("heading", { level: 1, name: TOPIC.title }), "le titre du sujet");
-  await see(admin.page.getByText("Aucune réflexion pour le moment"), "l'état vide du sujet");
+  await see(admin.page.getByText("L'arbre poussera dès la première réflexion"), "l'arbre vide du sujet");
   state.topicId = (await api(admin, "GET", `/api/topics/${state.slug}`)).body.snapshot.topic.id;
   // Le sujet apparaît sur l'accueil pour un visiteur.
   const guest = await open("visiteur de l'accueil");
@@ -367,158 +398,193 @@ step("Une visiteuse veut écrire, crée son compte, et retrouve la fenêtre d'é
   await signedInAs(ana.page, ANA);
   await write(ana.page, "Proposer une réflexion", TEXT.ana);
   await toast(ana.page, "C'est publié");
-  await see(card(ana.page, TEXT.ana), "la réflexion d'Ana dans la liste");
-  await see(ana.page.locator(".topic-stats", { hasText: "1 réflexion" }), "le compteur de réflexions");
+  // Le texte publié s'ouvre en lecture, et sa carte apparaît dans l'arbre.
+  state.anaNode = await moved(ana.page, "", "l'ouverture de la réflexion d'Ana");
+  await see(reader(ana.page).locator(".reader-text", { hasText: TEXT.ana }), "la réflexion d'Ana en lecture");
+  await see(treeCard(ana.page, TEXT.ana), "la carte d'Ana dans l'arbre");
+  await see(ana.page.locator(".topic-bar-stats", { hasText: "1 réflexion" }), "le compteur de réflexions");
 });
 
-step("Un membre sélectionne un passage dans la liste et l'approfondit", async () => {
+step("Un membre choisit une carte de l'arbre, sélectionne un passage et l'approfondit", async () => {
   bob = await open("bob");
   await go(bob.page, "/inscription");
   await register(bob.page, BOB);
   state.created.push(BOB);
   await signedInAs(bob.page, BOB);
   await go(bob.page, `/sujet/${state.slug}`);
-  const target = card(bob.page, TEXT.ana);
-  await see(target, "la réflexion d'Ana");
-  await dragSelect(bob.page, target.locator(".node-body-text"), TEXT.anaPassage);
-  const pick = bob.page.locator(".pick-pop button");
-  await see(pick, "le bouton « Approfondir ce passage »");
-  equal((await pick.innerText()).trim(), "Approfondir ce passage", "Libellé du bouton de sélection");
-  await pick.click();
+  await pick(bob.page, TEXT.ana);
+  equal(nodeOf(bob.page), state.anaNode, "Texte ouvert depuis l'arbre");
+  const text = reader(bob.page).locator(".reader-text");
+  await see(text, "le texte d'Ana en lecture");
+  await dragSelect(bob.page, text, TEXT.anaPassage);
+  const button = bob.page.locator(".pick-pop button");
+  await see(button, "le bouton « Approfondir ce passage »");
+  equal((await button.innerText()).trim(), "Approfondir ce passage", "Libellé du bouton de sélection");
+  await button.click();
   await write(bob.page, "Approfondir ce passage", TEXT.bob, { quote: TEXT.anaPassage });
-  // Le rebond n'est pas sur cette page : le message propose d'aller le voir.
-  const done = bob.page.locator(".toast", { hasText: "C'est publié" });
-  await see(done, "le message de publication");
-  await see(target.locator("mark.passage", { hasText: TEXT.anaPassage }), "le passage surligné dans la carte");
-  await see(target.getByRole("link", { name: /1 rebond/ }), "le compteur de rebonds de la carte");
-  await done.locator(".toast-action").click();
-  await until("l'ouverture du texte d'Ana", () => /\/c\/[^/]+$/.test(pathOf(bob.page)));
-  state.anaNode = pathOf(bob.page).split("/").pop();
-  const rebound = card(bob.page, TEXT.bob);
-  await see(rebound, "le rebond de Bob sous le texte d'Ana");
-  equal(await rebound.locator("blockquote.quote").innerText(), TEXT.anaPassage, "Passage cité dans le rebond");
-  await see(bob.page.locator(".focus mark.passage", { hasText: TEXT.anaPassage }), "le passage surligné dans le texte d'Ana");
+  await toast(bob.page, "C'est publié");
+  // Le rebond s'ouvre en lecture : on voit à quel passage il répond.
+  state.bobNode = await moved(bob.page, state.anaNode, "l'ouverture du rebond de Bob");
+  await see(reader(bob.page).locator(".reader-text", { hasText: TEXT.bob }), "le rebond de Bob en lecture");
+  equal((await reader(bob.page).locator(".reader-context-quote").innerText()).trim(), TEXT.anaPassage, "Passage cité au-dessus du rebond");
+  await see(treeCard(bob.page, TEXT.bob), "la carte du rebond dans l'arbre");
+  // Le lien de contexte ramène au texte d'Ana, où le passage est surligné.
+  await reader(bob.page).locator(".reader-context").click();
+  await until("le retour au texte d'Ana", () => nodeOf(bob.page) === state.anaNode);
+  await see(reader(bob.page).locator("mark.passage", { hasText: TEXT.anaPassage }), "le passage surligné dans le texte d'Ana");
+  await see(reply(bob.page, TEXT.bob), "le rebond de Bob sous le texte d'Ana");
   await see(bob.page.getByRole("heading", { name: "1 rebond" }), "le titre « 1 rebond »");
 });
 
 step("L'autrice est prévenue en direct", async () => {
-  // La page d'Ana est restée ouverte sur la liste : tout arrive sans recharger.
+  // La page d'Ana est restée ouverte sur son texte : tout arrive sans recharger.
   await see(ana.page.locator(".toast", { hasText: `${BOB.pseudo} vient de rebondir sur ton texte` }), "le message en direct");
-  await see(card(ana.page, TEXT.ana).getByRole("link", { name: /1 rebond/ }), "le compteur de rebonds chez Ana");
+  await see(reply(ana.page, TEXT.bob), "le rebond de Bob chez Ana");
+  await see(treeCard(ana.page, TEXT.bob), "la carte du rebond dans l'arbre d'Ana");
   await see(ana.page.locator(".nav-account .bubble", { hasText: "1" }), "la pastille de nouveau rebond");
-  await see(ana.page.locator(".topic-stats", { hasText: "1 rebond" }), "le compteur de rebonds du sujet");
+  await see(ana.page.locator(".topic-bar-stats", { hasText: "1 rebond" }), "le compteur de rebonds du sujet");
 });
 
 step("Un soutien se voit en direct", async () => {
-  const heart = bob.page.locator(".focus").getByRole("button", { name: "Soutenir ce texte, 0 soutien" });
+  const heart = reader(bob.page).getByRole("button", { name: "Soutenir ce texte, 0 soutien" });
   await heart.click();
-  await see(
-    bob.page.locator(".focus").getByRole("button", { name: "Soutenir ce texte, 1 soutien", pressed: true }),
-    "le soutien pris en compte",
-  );
-  await until("le soutien affiché chez Ana", async () =>
-    (await card(ana.page, TEXT.ana).locator(".heart span").innerText()).trim() === "1",
-  );
+  await see(reader(bob.page).getByRole("button", { name: "Soutenir ce texte, 1 soutien", pressed: true }), "le soutien pris en compte");
+  await until("le soutien affiché chez Ana", async () => (await reader(ana.page).locator(".reader-actions .heart").innerText()).trim() === "1");
 });
 
-step("On peut rebondir sur l'ensemble d'un texte, puis filtrer par passage", async () => {
+step("On peut rebondir sur l'ensemble d'un texte, et voir les rebonds d'un passage", async () => {
   await go(admin.page, `/sujet/${state.slug}/c/${state.anaNode}`);
-  await admin.page.getByRole("button", { name: "Rebondir sur l'ensemble" }).click();
+  await reader(admin.page).getByRole("button", { name: "Rebondir sur l'ensemble" }).click();
   await write(admin.page, "Rebondir sur ce texte", TEXT.whole);
   await toast(admin.page, "C'est publié");
-  await see(card(admin.page, TEXT.whole), "le rebond sur l'ensemble");
-  await see(admin.page.getByRole("heading", { name: "2 rebonds" }), "le titre « 2 rebonds »");
-  // Chez Bob, le nouveau rebond arrive en direct, puis un clic sur le passage ne garde que les rebonds qui le concernent.
-  await see(card(bob.page, TEXT.whole), "le rebond de l'équipe chez Bob, en direct");
-  await bob.page.locator(".focus mark.passage").first().click();
-  await see(bob.page.locator(".filter-chip", { hasText: "Sur «" }), "le filtre du passage");
-  await gone(card(bob.page, TEXT.whole), "le rebond sur l'ensemble pendant le filtre");
-  await see(card(bob.page, TEXT.bob), "le rebond sur le passage pendant le filtre");
-  await bob.page.locator(".filter-chip", { hasText: "Sur l'ensemble (1)" }).click();
-  await see(card(bob.page, TEXT.whole), "le rebond sur l'ensemble");
-  await gone(card(bob.page, TEXT.bob), "le rebond sur le passage");
-  await bob.page.locator(".filter-chip", { hasText: "Tous (2)" }).click();
-  await see(card(bob.page, TEXT.bob), "tous les rebonds");
-  // Depuis la liste du sujet, un clic sur un passage surligné ouvre le texte, filtré sur ce passage.
-  await go(bob.page, `/sujet/${state.slug}`);
-  await card(bob.page, TEXT.ana).locator("mark.passage").first().click();
-  await until("l'ouverture du texte filtré", () => pathOf(bob.page).endsWith(`/c/${state.anaNode}`) && bob.page.url().includes("?p="));
-  await see(bob.page.locator(".filter-chip", { hasText: "Sur «" }), "le filtre du passage à l'arrivée");
-  await gone(card(bob.page, TEXT.whole), "le rebond sur l'ensemble à l'arrivée");
+  state.wholeNode = await moved(admin.page, state.anaNode, "l'ouverture du rebond de l'équipe");
+  await see(reader(admin.page).locator(".reader-context", { hasText: "Rebond sur l'ensemble" }), "le contexte « Rebond sur l'ensemble »");
+  // Chez Bob, le nouveau rebond arrive en direct.
+  await see(reply(bob.page, TEXT.whole), "le rebond de l'équipe chez Bob, en direct");
+  await see(bob.page.getByRole("heading", { name: "2 rebonds" }), "le titre « 2 rebonds »");
+  // Un clic sur le passage surligné ne montre que les rebonds qui le concernent.
+  await reader(bob.page).locator("mark.passage").first().click();
+  const pop = bob.page.locator(".passage-pop");
+  await see(pop.locator(".reply", { hasText: TEXT.bob.slice(0, 40) }), "le rebond sur le passage");
+  equal(await pop.locator(".reply", { hasText: TEXT.whole.slice(0, 40) }).count(), 0, "Rebond sur l'ensemble dans la fenêtre du passage");
+  // Échap ferme d'abord cette fenêtre, pas la lecture.
+  await bob.page.keyboard.press("Escape");
+  await gone(pop, "la fenêtre des rebonds du passage");
+  await see(reader(bob.page), "la lecture restée ouverte");
 });
 
-step("La discussion s'approfondit et le fil se construit", async () => {
+step("La discussion s'approfondit et on remonte de texte en texte", async () => {
   // Ana ouvre le rebond de Bob depuis la notification de son compte.
   await go(ana.page, "/compte");
   const received = ana.page.locator(".activity-item", { hasText: BOB.pseudo });
   await see(received, "le rebond reçu dans le compte d'Ana");
   await see(received.locator(".chip", { hasText: "Nouveau" }), "la marque « Nouveau »");
   await received.click();
-  await until("l'ouverture du rebond de Bob", () => /\/c\/[^/]+$/.test(pathOf(ana.page)));
-  state.bobNode = pathOf(ana.page).split("/").pop();
+  await until("l'ouverture du rebond de Bob", () => nodeOf(ana.page) === state.bobNode);
   await gone(ana.page.locator(".nav-account .bubble"), "la pastille une fois les rebonds vus");
-  await dragSelect(ana.page, ana.page.locator(".focus-text"), TEXT.bobPassage);
+  await settled(ana.page);
+  await dragSelect(ana.page, reader(ana.page).locator(".reader-text"), TEXT.bobPassage);
   await ana.page.locator(".pick-pop button").click();
   await write(ana.page, "Approfondir ce passage", TEXT.anaDeep, { quote: TEXT.bobPassage });
   await toast(ana.page, "C'est publié");
-  const deep = card(ana.page, TEXT.anaDeep);
-  await see(deep, "le rebond d'Ana sous celui de Bob");
-  // Le fil remonte jusqu'au sujet.
-  await deep.getByRole("link", { name: "Ouvrir" }).click();
-  await until("l'ouverture du rebond d'Ana", () => !pathOf(ana.page).endsWith(state.bobNode) && /\/c\/[^/]+$/.test(pathOf(ana.page)));
-  equal(await ana.page.locator(".trail-item").count(), 2, "Nombre de textes dans le fil");
-  await see(ana.page.locator(".trail-item").nth(0).getByText(ANA.pseudo), "Ana en tête du fil");
-  await see(ana.page.locator(".trail-item").nth(1).getByText(BOB.pseudo), "Bob dans le fil");
-  await ana.page.locator(".trail-item").nth(0).click();
-  await until("le retour au texte d'Ana par le fil", () => pathOf(ana.page).endsWith(`/c/${state.anaNode}`));
+  state.deepNode = await moved(ana.page, state.bobNode, "l'ouverture du rebond d'Ana");
+  // Dans l'arbre, le chemin jusqu'au texte lu est mis en avant : Ana, Bob, puis ce rebond.
+  await until("le chemin mis en avant dans l'arbre", async () => (await ana.page.locator(".tree-card-lit").count()) === 3);
+  // Le contexte remonte d'un texte à la fois, jusqu'au sujet.
+  await see(reader(ana.page).locator(".reader-context", { hasText: `dans le texte de ${BOB.pseudo}` }), "le contexte du rebond d'Ana");
+  await reader(ana.page).locator(".reader-context").click();
+  await until("la remontée au rebond de Bob", () => nodeOf(ana.page) === state.bobNode);
+  await reader(ana.page).locator(".reader-context").click();
+  await until("la remontée au texte d'Ana", () => nodeOf(ana.page) === state.anaNode);
   await see(ana.page.getByText("3 dans toute la branche"), "le total de la branche");
+  await reader(ana.page).locator(".reader-context").click();
+  await until("la remontée à la présentation du sujet", () => pathOf(ana.page) === `/sujet/${state.slug}/presentation`);
+  await go(ana.page, `/sujet/${state.slug}/c/${state.anaNode}`);
 });
 
 step("On peut réagir à un passage de la présentation du sujet", async () => {
-  await go(bob.page, `/sujet/${state.slug}`);
-  await see(bob.page.locator(".topic-intro"), "la présentation du sujet");
-  await dragSelect(bob.page, bob.page.locator(".topic-intro"), TOPIC.introPassage);
-  const pick = bob.page.locator(".pick-pop button");
-  await see(pick, "le bouton « Réagir à ce passage »");
-  await pick.click();
-  await write(bob.page, "Réagir à ce passage", TEXT.bobIntro, { quote: TOPIC.introPassage });
-  await toast(bob.page, "C'est publié");
-  await see(card(bob.page, TEXT.bobIntro).locator("blockquote.quote", { hasText: TOPIC.introPassage }), "la réflexion avec son passage");
-  await bob.page.locator(".topic-intro mark.passage").click();
-  await see(bob.page.locator(".filter-note"), "le filtre des réflexions sur ce passage");
-  await gone(card(bob.page, TEXT.ana), "la réflexion d'Ana pendant le filtre");
-  await bob.page.getByRole("button", { name: "Tout afficher" }).click();
-  await see(card(bob.page, TEXT.ana), "toutes les réflexions");
+  const page = bob.page;
+  await go(page, `/sujet/${state.slug}`);
+  await settled(page);
+  await page.locator(".topic-about").click();
+  await until("l'ouverture de la présentation", () => pathOf(page) === `/sujet/${state.slug}/presentation`);
+  const intro = reader(page).locator(".reader-text");
+  await see(intro, "la présentation du sujet");
+  await dragSelect(page, intro, TOPIC.introPassage);
+  const button = page.locator(".pick-pop button");
+  await see(button, "le bouton « Réagir à ce passage »");
+  equal((await button.innerText()).trim(), "Réagir à ce passage", "Libellé du bouton sur la présentation");
+  await button.click();
+  await write(page, "Réagir à ce passage", TEXT.bobIntro, { quote: TOPIC.introPassage });
+  await toast(page, "C'est publié");
+  await moved(page, "", "l'ouverture de la réflexion de Bob");
+  await see(reader(page).locator(".reader-context-quote", { hasText: TOPIC.introPassage }), "la réflexion avec son passage");
+  // Retour à la présentation : le passage est surligné et mène à la réflexion.
+  await reader(page).locator(".reader-context").click();
+  await until("le retour à la présentation", () => pathOf(page) === `/sujet/${state.slug}/presentation`);
+  await reader(page).locator(".reader-text mark.passage").click();
+  await see(page.locator(".passage-pop .reply", { hasText: TEXT.bobIntro.slice(0, 40) }), "la réflexion liée au passage");
+  await page.keyboard.press("Escape");
   // Tri : la réflexion la plus discutée passe en tête.
-  await bob.page.getByRole("button", { name: "Discutées" }).click();
-  await until("le tri par discussion", async () => (await bob.page.locator(".node-card").first().innerText()).includes(ANA.pseudo));
-  await bob.page.getByRole("button", { name: "Récentes" }).click();
-  await until("le tri par date", async () => (await bob.page.locator(".node-card").first().innerText()).includes(BOB.pseudo));
+  const first = reader(page).locator(".reply-list .reply").first();
+  await reader(page).getByRole("button", { name: "Discutées" }).click();
+  await until("le tri par discussion", async () => (await first.innerText()).includes(ANA.pseudo));
+  await reader(page).getByRole("button", { name: "Récentes" }).click();
+  await until("le tri par date", async () => (await first.innerText()).includes(BOB.pseudo));
 });
 
 step("L'arbre montre toute la discussion", async () => {
   const page = bob.page;
-  await page.getByRole("link", { name: "Voir l'arbre" }).click();
-  await until("l'ouverture de l'arbre", () => pathOf(page).endsWith("/arbre"));
+  await page.locator(".reader-close").click();
+  await until("le retour à l'arbre seul", () => pathOf(page) === `/sujet/${state.slug}`);
+  await gone(reader(page), "la lecture");
   // Le sujet, deux réflexions, trois rebonds.
   await until("les six cartes de l'arbre", async () => (await page.locator(".tree-card").count()) === 6);
   equal(await page.locator(".tree-link").count(), 5, "Nombre de liens dans l'arbre");
-  await page.locator(".tree-card", { hasText: TEXT.bob.slice(0, 30) }).locator(".tree-card-main").click();
-  const panel = page.locator(".tree-panel");
-  await see(panel.getByText(TEXT.bob), "le texte complet dans le panneau");
-  equal(await panel.locator("blockquote.quote").innerText(), TEXT.anaPassage, "Passage cité dans le panneau");
+  await pick(page, TEXT.bob);
+  const panel = reader(page);
+  await see(panel.locator(".reader-text", { hasText: TEXT.bob }), "le texte complet dans la lecture");
+  equal((await panel.locator(".reader-context-quote").innerText()).trim(), TEXT.anaPassage, "Passage cité dans la lecture");
   equal((await page.locator(".tree-card-lit, .tree-card-selected").count()) >= 2, true, "Chemin mis en avant jusqu'au texte choisi");
   await until("la carte choisie entièrement visible à côté du panneau", async () => {
     const chosen = await page.locator(".tree-card-selected").boundingBox();
     const cover = await panel.boundingBox();
     return chosen.x + chosen.width <= cover.x;
   });
+  // Bouton Retour : il revient d'un texte à la fois, jusqu'à l'arbre seul.
+  await panel.locator(".reply").first().click();
+  await until("l'ouverture du rebond d'Ana", () => nodeOf(page) === state.deepNode);
+  await page.goBack();
+  await until("Retour : le rebond de Bob", () => nodeOf(page) === state.bobNode);
+  await page.goBack();
+  await until("Retour : l'arbre seul", () => pathOf(page) === `/sujet/${state.slug}`);
+  await gone(panel, "la lecture après Retour");
+  // Deux textes ouverts, puis la croix : on revient à l'arbre seul, et Retour quitte le sujet.
+  await page.goto(`${BASE}/charte`, { waitUntil: "domcontentloaded" });
+  await go(page, `/sujet/${state.slug}`);
+  await pick(page, TEXT.bob);
+  await panel.locator(".reply").first().click();
+  await until("l'ouverture du rebond d'Ana", () => nodeOf(page) === state.deepNode);
+  await page.locator(".reader-close").click();
+  await until("la croix ramène à l'arbre seul", () => pathOf(page) === `/sujet/${state.slug}`);
+  await sleep(300);
+  await page.goBack();
+  await until("Retour quitte le sujet", () => pathOf(page) === "/charte");
+  await page.goForward();
+  await until("le retour sur le sujet", () => pathOf(page) === `/sujet/${state.slug}`);
+  // Échap ferme la lecture, même quand le focus est resté sur l'arbre.
+  await pick(page, TEXT.bob);
+  await page.keyboard.press("Escape");
+  await until("Échap ferme la lecture", () => pathOf(page) === `/sujet/${state.slug}`);
+  await gone(panel, "la lecture après Échap");
+  await settled(page);
   // Zoom.
   const zoom = async () => Number.parseInt(await page.locator(".tree-zoom").innerText(), 10);
   const before = await zoom();
   await page.getByRole("button", { name: "Zoom avant" }).click();
   await until("le zoom avant", async () => (await zoom()) > before);
-  await page.getByRole("button", { name: "Recentrer l'arbre" }).click();
+  await page.getByRole("button", { name: "Voir tout l'arbre" }).click();
+  await settled(page);
   // Déplacement à la souris.
   const canvas = page.locator(".tree-canvas");
   const transform = () => canvas.evaluate((element) => element.style.transform);
@@ -529,57 +595,58 @@ step("L'arbre montre toute la discussion", async () => {
   await page.mouse.move(box.x + 150, box.y + 110, { steps: 6 });
   await page.mouse.up();
   await until("le déplacement de l'arbre", async () => (await transform()) !== start);
+  await page.getByRole("button", { name: "Voir tout l'arbre" }).click();
+  await settled(page);
   // Replier puis déplier une branche.
-  await page.locator(".tree-card", { hasText: TEXT.ana.slice(0, 30) }).locator(".tree-fold").click();
+  await treeCard(page, TEXT.ana).locator(".tree-fold").click();
   await until("la branche repliée", async () => (await page.locator(".tree-card").count()) === 3);
   await page.getByRole("button", { name: "Tout déplier" }).click();
   await until("la branche dépliée", async () => (await page.locator(".tree-card").count()) === 6);
-  // Rebondir depuis l'arbre.
-  await panel.getByRole("button", { name: "Fermer" }).click();
-  await gone(panel, "le panneau de l'arbre");
-  // Arrivée directe sur un texte précis.
+  // Les anciennes adresses de l'arbre mènent au même endroit.
   await go(page, `/sujet/${state.slug}/arbre?c=${state.bobNode}`);
-  await see(page.locator(".tree-card-selected", { hasText: TEXT.bob.slice(0, 30) }), "le texte désigné par l'adresse, sélectionné");
-  await see(page.locator(".tree-panel").getByText(TEXT.bob), "le panneau ouvert à l'arrivée");
+  await until("l'ancienne adresse d'un texte", () => nodeOf(page) === state.bobNode);
+  await see(page.locator(".tree-card-selected", { hasText: TEXT.bob.slice(0, 24) }), "le texte désigné par l'adresse, sélectionné");
+  await see(reader(page).locator(".reader-text", { hasText: TEXT.bob }), "la lecture ouverte à l'arrivée");
 });
 
 step("Un texte sans rebond se modifie et se supprime", async () => {
   const page = admin.page;
-  await go(page, `/sujet/${state.slug}/c/${state.anaNode}`);
-  const mine = card(page, TEXT.whole);
-  await see(mine, "le rebond de l'équipe");
-  await go(ana.page, `/sujet/${state.slug}/c/${state.anaNode}`);
-  await see(card(ana.page, TEXT.whole), "le rebond de l'équipe chez Ana");
-  await menu(mine, "Actions sur ce texte", "Modifier");
+  await go(page, `/sujet/${state.slug}/c/${state.wholeNode}`);
+  await see(reader(page).locator(".reader-text", { hasText: TEXT.whole }), "le rebond de l'équipe");
+  await see(reply(ana.page, TEXT.whole), "le rebond de l'équipe chez Ana");
+  await menu(reader(page), "Actions sur ce texte", "Modifier");
   await write(page, "Modifier mon texte", TEXT.wholeEdited, { button: "Enregistrer" });
   await toast(page, "Modification enregistrée.");
-  await see(card(page, TEXT.wholeEdited).getByText("modifié"), "la mention « modifié »");
-  await see(card(ana.page, TEXT.wholeEdited), "la modification chez Ana, en direct");
+  await see(reader(page).getByText("modifié"), "la mention « modifié »");
+  await see(reply(ana.page, TEXT.wholeEdited), "la modification chez Ana, en direct");
   // Un texte qui a reçu des rebonds ne se modifie plus.
-  const bobCard = card(bob.page, TEXT.bob);
-  await go(bob.page, `/sujet/${state.slug}/c/${state.anaNode}`);
-  await bobCard.getByRole("button", { name: "Actions sur ce texte" }).click();
-  equal(await bobCard.getByRole("menuitem", { name: "Modifier" }).count(), 0, "« Modifier » proposé sur un texte qui a des rebonds");
+  await go(bob.page, `/sujet/${state.slug}/c/${state.bobNode}`);
+  await reader(bob.page).getByRole("button", { name: "Actions sur ce texte" }).click();
+  await see(bob.page.getByRole("menuitem").first(), "le menu du texte de Bob");
+  equal(await bob.page.getByRole("menuitem", { name: "Modifier" }).count(), 0, "« Modifier » proposé sur un texte qui a des rebonds");
   await bob.page.keyboard.press("Escape");
   // Suppression.
-  await menu(card(page, TEXT.wholeEdited), "Actions sur ce texte", "Supprimer");
+  await menu(reader(page), "Actions sur ce texte", "Supprimer");
   const confirm = dialog(page, "Supprimer ce texte");
   await confirm.getByRole("button", { name: "Supprimer" }).click();
   await toast(page, "Texte supprimé.");
-  await gone(card(page, TEXT.wholeEdited), "le rebond supprimé");
-  await gone(card(ana.page, TEXT.wholeEdited), "le rebond supprimé chez Ana, en direct");
+  await gone(treeCard(page, TEXT.wholeEdited), "la carte du rebond supprimé");
+  await gone(reply(ana.page, TEXT.wholeEdited), "le rebond supprimé chez Ana, en direct");
   await see(ana.page.getByRole("heading", { name: "1 rebond" }), "le titre revenu à « 1 rebond »");
 });
 
 step("Un signalement arrive à l'équipe, qui peut masquer puis republier", async () => {
   // Ana signale le rebond de Bob.
-  const target = card(ana.page, TEXT.bob);
-  await menu(target, "Actions sur ce texte", "Signaler");
+  await reply(ana.page, TEXT.bob).click();
+  await until("l'ouverture du rebond de Bob chez Ana", () => nodeOf(ana.page) === state.bobNode);
+  await menu(reader(ana.page), "Actions sur ce texte", "Signaler");
   const report = dialog(ana.page, "Signaler ce texte");
   await report.getByLabel(/Qu'est-ce qui pose problème/).fill("Test du signalement.");
   await report.getByRole("button", { name: "Envoyer le signalement" }).click();
   await toast(ana.page, "Merci, ton signalement a été transmis");
-  await see(target.locator(".chip", { hasText: "Signalé par toi" }), "la marque « Signalé par toi »");
+  await see(reader(ana.page).locator(".chip", { hasText: "Signalé par toi" }), "la marque « Signalé par toi »");
+  await reader(ana.page).locator(".reader-context").click();
+  await until("le retour d'Ana à son texte", () => nodeOf(ana.page) === state.anaNode);
   // L'équipe le voit, avec la pastille dans l'en-tête.
   const page = admin.page;
   await go(page, "/admin/moderation");
@@ -588,18 +655,19 @@ step("Un signalement arrive à l'équipe, qui peut masquer puis republier", asyn
   await see(item.getByText("Test du signalement."), "le motif du signalement");
   await item.getByRole("button", { name: "Masquer le texte" }).click();
   await toast(page, "Texte masqué.");
-  // Chez Ana, le rebond et ce qui en dépend disparaissent en direct.
-  await gone(card(ana.page, TEXT.bob), "le rebond masqué chez Ana");
+  // Chez Ana, le rebond et ce qui en dépend disparaissent en direct, dans la lecture comme dans l'arbre.
+  await gone(reply(ana.page, TEXT.bob), "le rebond masqué chez Ana");
+  await gone(treeCard(ana.page, TEXT.bob), "la carte du rebond masqué chez Ana");
   await see(ana.page.getByText("Personne n'a encore rebondi"), "l'état vide après le masquage");
   // Bob, lui, voit que son texte est masqué.
   await go(bob.page, `/sujet/${state.slug}/c/${state.bobNode}`);
-  await see(bob.page.locator(".chip", { hasText: "Masqué par la modération" }), "la marque « Masqué » pour l'auteur");
+  await see(reader(bob.page).locator(".chip", { hasText: "Masqué par la modération" }), "la marque « Masqué » pour l'auteur");
   // L'équipe le republie.
   const hidden = page.locator(".mod-item", { hasText: TEXT.bob });
   await see(hidden.getByRole("button", { name: "Republier" }), "le texte dans la liste des textes masqués");
   await hidden.getByRole("button", { name: "Republier" }).click();
   await toast(page, "Texte republié.");
-  await see(card(ana.page, TEXT.bob), "le rebond de retour chez Ana, en direct");
+  await see(reply(ana.page, TEXT.bob), "le rebond de retour chez Ana, en direct");
   await see(ana.page.getByText("2 dans toute la branche"), "la branche complète de retour");
 });
 
@@ -616,20 +684,21 @@ step("Sur un sujet relu avant publication, un texte attend la validation", async
   await see(box.getByText("chaque texte est relu par l'équipe"), "l'avertissement de relecture");
   await write(ana.page, "Proposer une réflexion", TEXT.premoderated);
   await toast(ana.page, "Ton texte sera visible après validation");
-  await see(card(ana.page, TEXT.premoderated).locator(".chip", { hasText: "En attente de validation" }), "la marque d'attente chez l'autrice");
+  const pending = await moved(ana.page, "", "l'ouverture du texte en attente");
+  await see(reader(ana.page).locator(".chip", { hasText: "En attente de validation" }), "la marque d'attente chez l'autrice");
   await sleep(600);
-  equal(await card(bob.page, TEXT.premoderated).count(), 0, "Texte en attente visible par un autre membre");
+  equal(await treeCard(bob.page, TEXT.premoderated).count(), 0, "Texte en attente visible par un autre membre");
   await go(page, "/admin/moderation");
   const item = page.locator(".mod-item", { hasText: TEXT.premoderated });
   await item.getByRole("button", { name: "Publier" }).click();
   await toast(page, "Texte publié.");
-  await see(card(bob.page, TEXT.premoderated), "le texte validé chez Bob, en direct");
-  await gone(card(ana.page, TEXT.premoderated).locator(".chip", { hasText: "En attente" }), "la marque d'attente une fois le texte validé");
+  await see(treeCard(bob.page, TEXT.premoderated), "le texte validé chez Bob, en direct");
+  await gone(reader(ana.page).locator(".chip", { hasText: "En attente" }), "la marque d'attente une fois le texte validé");
   // L'équipe le distingue.
-  await go(page, `/sujet/${state.slug}`);
-  await menu(card(page, TEXT.premoderated), "Actions sur ce texte", "Marquer comme coup de cœur");
+  await go(page, `/sujet/${state.slug}/c/${pending}`);
+  await menu(reader(page), "Actions sur ce texte", "Marquer comme coup de cœur");
   await toast(page, "Coup de cœur ajouté.");
-  await see(card(bob.page, TEXT.premoderated).locator(".chip", { hasText: "Coup de cœur de Louloutic" }), "le coup de cœur chez Bob, en direct");
+  await until("le coup de cœur chez Bob, en direct", async () => (await treeCard(bob.page, TEXT.premoderated).locator(".tree-card-star").count()) === 1);
   // Retour à une publication immédiate.
   await go(page, `/admin/sujets?modifier=${state.topicId}`);
   await page.getByRole("checkbox", { name: /Relire chaque texte/ }).uncheck();
@@ -640,13 +709,16 @@ step("Sur un sujet relu avant publication, un texte attend la validation", async
 step("Un sujet clos se lit mais n'accepte plus de texte", async () => {
   const page = admin.page;
   await until("le retour à la liste des sujets", () => pathOf(page) === "/admin/sujets");
+  await go(bob.page, `/sujet/${state.slug}/c/${state.anaNode}`);
+  await see(reader(bob.page).getByRole("button", { name: "Rebondir sur l'ensemble" }), "le bouton « Rebondir » sur un sujet ouvert");
   const row = page.locator(".admin-row", { hasText: TOPIC.title });
   await row.getByRole("button", { name: "Clore" }).click();
   await toast(page, "Le sujet est clos.");
   // En direct chez Bob.
   await see(bob.page.getByText("Ce sujet est clos"), "le bandeau du sujet clos");
   equal(await bob.page.getByRole("button", { name: "Proposer une réflexion" }).count(), 0, "Bouton d'écriture sur un sujet clos");
-  equal(await bob.page.locator(".node-foot .node-link", { hasText: "Rebondir" }).count(), 0, "Bouton « Rebondir » sur un sujet clos");
+  equal(await bob.page.getByRole("button", { name: "Rebondir sur l'ensemble" }).count(), 0, "Bouton « Rebondir » sur un sujet clos");
+  await see(reader(bob.page).locator(".reader-text", { hasText: TEXT.ana }), "le texte toujours lisible");
   await row.getByRole("button", { name: "Rouvrir" }).click();
   await toast(page, "Le sujet est ouvert.");
   await see(bob.page.getByRole("button", { name: "Proposer une réflexion" }), "le bouton d'écriture de retour");
@@ -804,15 +876,16 @@ step("Une sélection faite sans compte est retrouvée après la connexion", asyn
   visitor = await open("visiteur");
   const page = visitor.page;
   await go(page, `/sujet/${state.slug}`);
-  const target = card(page, TEXT.ana);
-  await see(target, "la réflexion d'Ana pour un visiteur");
+  await pick(page, TEXT.ana);
+  const text = reader(page).locator(".reader-text");
+  await see(text, "la réflexion d'Ana pour un visiteur");
   const passage = "on a envie de rester";
-  await dragSelect(page, target.locator(".node-body-text"), passage);
+  await dragSelect(page, text, passage);
   await page.locator(".pick-pop button").click();
   const invite = dialog(page, "Rejoins la discussion");
   await invite.getByRole("link", { name: "J'ai déjà un compte" }).click();
   await login(page, BOB);
-  await until("le retour sur le sujet", () => pathOf(page) === `/sujet/${state.slug}`);
+  await until("le retour sur le texte", () => nodeOf(page) === state.anaNode);
   const box = dialog(page, "Approfondir ce passage");
   await see(box, "la fenêtre d'écriture rouverte après la connexion");
   equal(await box.locator("blockquote.quote").innerText(), passage, "Passage retrouvé après la connexion");
@@ -820,7 +893,7 @@ step("Une sélection faite sans compte est retrouvée après la connexion", asyn
   await box.getByLabel("Ton texte").fill("Un début de texte laissé en plan.");
   await box.getByRole("button", { name: "Fermer" }).last().click();
   await gone(box, "la fenêtre d'écriture");
-  await dragSelect(page, target.locator(".node-body-text"), passage);
+  await dragSelect(page, text, passage);
   await page.locator(".pick-pop button").click();
   equal(await dialog(page, "Approfondir ce passage").getByLabel("Ton texte").inputValue(), "Un début de texte laissé en plan.", "Brouillon retrouvé");
   await dialog(page, "Approfondir ce passage").getByLabel("Ton texte").fill("");
@@ -828,7 +901,7 @@ step("Une sélection faite sans compte est retrouvée après la connexion", asyn
   await visitor.context.close();
 });
 
-step("Sur un téléphone, tout tient dans l'écran et la sélection propose une barre en bas", async () => {
+step("Sur un téléphone, l'arbre tient dans l'écran et la lecture s'ouvre dans une feuille", async () => {
   const phone = await open("téléphone", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = phone.page;
   await go(page, "/connexion");
@@ -841,32 +914,52 @@ step("Sur un téléphone, tout tient dans l'écran et la sélection propose une 
   };
   await fits("accueil");
   await go(page, `/sujet/${state.slug}`);
-  await see(card(page, TEXT.ana), "la réflexion d'Ana sur téléphone");
-  await fits("sujet");
-  await page.screenshot({ path: join(outDir, "telephone-sujet.png") });
+  await see(page.locator(".tree-card").first(), "l'arbre sur téléphone");
+  await see(page.locator(".tree-fab"), "le bouton d'écriture posé sur l'arbre");
+  await fits("arbre");
+  // La page d'un sujet ne défile pas : l'arbre occupe tout l'écran.
+  equal(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1), true, "Page du sujet sans défilement");
+  await page.screenshot({ path: join(outDir, "telephone-arbre.png") });
+  // Toucher une carte ouvre la lecture dans une feuille, la carte reste visible au-dessus.
+  await settled(page);
+  await page.locator(".tree-card", { hasText: TEXT.ana.slice(0, 24) }).locator(".tree-card-main").tap();
+  const sheet = page.locator(".sheet");
+  await see(sheet.locator(".reader-text", { hasText: TEXT.ana }), "le texte d'Ana dans la feuille");
+  await settled(page);
+  await until("la carte choisie visible au-dessus de la feuille", async () => {
+    const chosen = await page.locator(".tree-card-selected").boundingBox();
+    const cover = await sheet.boundingBox();
+    return chosen.y + chosen.height <= cover.y + 1;
+  });
+  await fits("lecture");
+  await page.screenshot({ path: join(outDir, "telephone-lecture.png") });
+  // La poignée agrandit la feuille.
+  const height = async () => (await sheet.boundingBox()).height;
+  const half = await height();
+  await page.locator(".sheet-handle").tap();
+  await until("la feuille agrandie", async () => (await height()) > half + 100);
   // Sélection au doigt : le système pose sa propre sélection, le site réagit au changement.
   const passage = "Le reste vient après";
-  await card(page, TEXT.ana)
-    .locator(".node-body-text")
-    .evaluate((element, wanted) => {
-      element.scrollIntoView({ block: "center", behavior: "instant" });
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(window.__rangeOf(element, wanted));
-    }, passage);
+  await sheet.locator(".reader-text").evaluate((element, wanted) => {
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(window.__rangeOf(element, wanted));
+  }, passage);
   const bar = page.locator(".pick-bar button");
   await see(bar, "la barre du bas après une sélection au doigt");
   await page.screenshot({ path: join(outDir, "telephone-selection.png") });
   await bar.tap();
   await write(page, "Approfondir ce passage", TEXT.mobile, { quote: passage });
   await toast(page, "C'est publié");
-  await go(page, `/sujet/${state.slug}/c/${state.anaNode}`);
-  await see(card(page, TEXT.mobile), "le rebond écrit depuis le téléphone");
-  await fits("texte");
-  await go(page, `/sujet/${state.slug}/arbre`);
-  await see(page.locator(".tree-card").first(), "l'arbre sur téléphone");
-  await fits("arbre");
-  await page.screenshot({ path: join(outDir, "telephone-arbre.png") });
+  await moved(page, state.anaNode, "l'ouverture du rebond écrit depuis le téléphone");
+  await see(sheet.locator(".reader-text", { hasText: TEXT.mobile }), "le rebond écrit depuis le téléphone");
+  // Le bouton Retour revient au texte d'Ana, puis à l'arbre seul.
+  await page.goBack();
+  await until("Retour : le texte d'Ana", () => nodeOf(page) === state.anaNode);
+  await see(reply(page, TEXT.mobile), "le rebond dans la liste du texte d'Ana");
+  await page.goBack();
+  await until("Retour : l'arbre seul", () => pathOf(page) === `/sujet/${state.slug}`);
+  await gone(sheet, "la feuille après Retour");
   await go(page, "/compte");
   await fits("compte");
   await phone.context.close();
@@ -893,7 +986,7 @@ step("L'équipe nomme une modératrice, qui accède à la modération", async ()
   equal(refused.status, 403, "Réponse aux réglages demandés par une modératrice");
   // Depuis un sujet, elle peut masquer un texte.
   await go(ana.page, `/sujet/${state.slug}/c/${state.bobNode}`);
-  await ana.page.locator(".focus").getByRole("button", { name: "Actions sur ce texte" }).click();
+  await reader(ana.page).getByRole("button", { name: "Actions sur ce texte" }).click();
   await see(ana.page.getByRole("menuitem", { name: "Masquer" }), "l'action « Masquer » pour une modératrice");
   await ana.page.keyboard.press("Escape");
   await menu(row, `Actions pour ${ANA.pseudo}`, "Retirer de la modération");
@@ -905,7 +998,8 @@ step("L'équipe nomme une modératrice, qui accède à la modération", async ()
 
 step("L'équipe exporte l'arbre du sujet en texte", async () => {
   const page = admin.page;
-  await go(page, `/sujet/${state.slug}/arbre`);
+  await go(page, `/sujet/${state.slug}`);
+  await see(page.locator(".tree-card").first(), "l'arbre du sujet");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Exporter" }).click()]);
   equal(download.suggestedFilename(), `${state.slug}.md`, "Nom du fichier exporté");
   const text = readFileSync(await download.path(), "utf8");
@@ -933,8 +1027,9 @@ step("Une longue liste s'affiche par pages de trente", async () => {
   await robot.context.close();
 
   const page = admin.page;
-  await go(page, `/sujet/${state.slug}`);
-  const cards = page.locator(".node-list .node-card");
+  // La présentation du sujet liste ses réflexions, trente à la fois.
+  await go(page, `/sujet/${state.slug}/presentation`);
+  const cards = reader(page).locator(".reply-list .reply");
   await until("les trente premières réflexions", async () => (await cards.count()) === 30);
   const more = page.locator(".list-more button");
   await see(more, "le bouton qui affiche la suite");
@@ -945,25 +1040,26 @@ step("Une longue liste s'affiche par pages de trente", async () => {
   await gone(more, "le bouton de suite, une fois tout affiché");
   // En revenant d'un texte, on retrouve la liste telle qu'on l'avait laissée, au même endroit.
   await cards.last().scrollIntoViewIfNeeded();
-  const left = await page.evaluate(() => window.scrollY);
-  await cards.last().locator("a.node-link-quiet").click();
-  await until("l'ouverture du dernier texte de la liste", () => pathOf(page).includes("/c/"));
+  const scroller = page.locator(".reader-scroll");
+  const left = await scroller.evaluate((element) => element.scrollTop);
+  await cards.last().click();
+  await until("l'ouverture du dernier texte de la liste", () => nodeOf(page) !== "");
   await page.goBack();
   await until("la liste entière au retour", async () => (await cards.count()) === roots);
-  await until("le retour au même endroit de la page", async () => Math.abs((await page.evaluate(() => window.scrollY)) - left) < 200);
+  await until("le retour au même endroit de la lecture", async () => Math.abs((await scroller.evaluate((element) => element.scrollTop)) - left) < 200);
+  // L'arbre, lui, montre toutes les cartes.
+  equal(await page.locator(".tree-card").count(), snapshot.nodes.length + 1, "Nombre de cartes dans l'arbre");
 
-  // Un texte très discuté : trente rebonds d'abord. Celui qu'on publie se montre, même s'il arrive au bout de la liste.
+  // Un texte très discuté : trente rebonds d'abord. Celui qu'on publie s'ouvre en lecture.
   await go(page, `/sujet/${state.slug}/c/${first.id}`);
   await until("les trente premiers rebonds", async () => (await cards.count()) === 30);
   await see(page.locator(".list-more button", { hasText: "Afficher 1 rebond de plus" }), "le bouton « Afficher 1 rebond de plus »");
-  await page.getByRole("button", { name: "Rebondir sur l'ensemble" }).click();
+  await reader(page).getByRole("button", { name: "Rebondir sur l'ensemble" }).click();
   await write(page, "Rebondir sur ce texte", TEXT.longTail);
   await toast(page, "C'est publié");
-  await until("la liste dépliée jusqu'au nouveau rebond", async () => (await cards.count()) === 32);
-  await until("le nouveau rebond amené à l'écran", async () => {
-    const box = await card(page, TEXT.longTail).boundingBox();
-    return box !== null && box.y >= 0 && box.y + box.height <= 900;
-  });
+  await moved(page, first.id, "l'ouverture du nouveau rebond");
+  await see(reader(page).locator(".reader-text", { hasText: TEXT.longTail }), "le nouveau rebond en lecture");
+  await see(page.locator(".tree-card-selected", { hasText: TEXT.longTail.slice(0, 24) }), "la carte du nouveau rebond, choisie dans l'arbre");
 });
 
 step("Le ménage : le sujet et les comptes de test sont supprimés", async () => {

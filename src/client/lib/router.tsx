@@ -20,10 +20,14 @@ function current(): string {
   return window.location.pathname + window.location.search;
 }
 
-export function navigate(to: string, options: { replace?: boolean; keepScroll?: boolean } = {}): void {
+/**
+ * Change de page. `state` est rangé avec l'entrée d'historique : on le retrouve dans `window.history.state`
+ * en revenant dessus.
+ */
+export function navigate(to: string, options: { replace?: boolean; keepScroll?: boolean; state?: unknown } = {}): void {
   if (to === current()) return;
-  if (options.replace) window.history.replaceState(null, "", to);
-  else window.history.pushState(null, "", to);
+  if (options.replace) window.history.replaceState(options.state ?? null, "", to);
+  else window.history.pushState(options.state ?? null, "", to);
   notify();
   if (!options.replace && !options.keepScroll) window.scrollTo(0, 0);
 }

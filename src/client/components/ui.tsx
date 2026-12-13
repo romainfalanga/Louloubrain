@@ -345,6 +345,25 @@ export function Dialog({
     };
   }, []);
 
+  // Sur un téléphone, le clavier recouvre le bas de la page sans la redimensionner.
+  // La fenêtre se cale donc sur la partie réellement visible, pour que ses boutons restent à portée.
+  useEffect(() => {
+    const dialog = ref.current;
+    const visible = window.visualViewport;
+    if (!dialog || !visible) return;
+    const sync = () => {
+      dialog.style.setProperty("--vvh", `${visible.height}px`);
+      dialog.style.setProperty("--vvt", `${visible.offsetTop}px`);
+    };
+    sync();
+    visible.addEventListener("resize", sync);
+    visible.addEventListener("scroll", sync);
+    return () => {
+      visible.removeEventListener("resize", sync);
+      visible.removeEventListener("scroll", sync);
+    };
+  }, []);
+
   return (
     <dialog
       ref={ref}

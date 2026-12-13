@@ -2,7 +2,8 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Bow, Cloud, LogoMark, Sparkle } from "./components/icons";
 import { Avatar, Button, EmptyState, LinkButton, Spinner } from "./components/ui";
-import { Link, loginHref, matchPath, safeReturn, useLocation, type Location } from "./lib/router";
+import { nodeHref, ROOT_ID, topicHref } from "./lib/paths";
+import { Link, loginHref, matchPath, navigate, safeReturn, useLocation, type Location } from "./lib/router";
 import { isStaff, SessionProvider, useSession } from "./lib/session";
 import { ToastProvider } from "./lib/toast";
 import { Account } from "./pages/Account";
@@ -46,10 +47,24 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
+/** Sujet affiché à cette adresse, s'il y en a un. Toutes les adresses d'un sujet mènent à la même page. */
+function topicSlug(path: string): string | null {
+  const parts = path.split("/").filter(Boolean);
+  if (parts[0] !== "sujet" || !parts[1]) return null;
+  try {
+    return decodeURIComponent(parts[1]);
+  } catch {
+    return null;
+  }
+}
+
 function Shell() {
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
+  const topic = topicSlug(location.path);
+  // Dans un sujet, choisir un texte change l'adresse sans changer de page.
+  const page = topic ? `/sujet/${topic}` : location.path;
 
   // À chaque changement de page, le clavier et les lecteurs d'écran repartent du contenu.
   useEffect(() => {
@@ -58,10 +73,11 @@ function Shell() {
       return;
     }
     main.current?.focus({ preventScroll: true });
-  }, [location.path]);
+  }, [page]);
 
   return (
-    <div className="app">
+    // La page d'un sujet occupe exactement la hauteur de l'écran : l'arbre prend toute la place, sans pied de page.
+    <div className={topic ? "app app-fill" : "app"}>
       <a className="skip-link" href="#contenu">
         Aller au contenu
       </a>
@@ -70,7 +86,7 @@ function Shell() {
       <main id="contenu" className="main" ref={main} tabIndex={-1}>
         <Routes location={location} />
       </main>
-      <Footer />
+      {!topic && <Footer />}
     </div>
   );
 }
@@ -99,7 +115,8 @@ function Header({ location }: { location: Location }) {
 
   return (
     <header className="site-header">
-      <div className="site-header-inner">
+      {/* Le nom du site reste toujours visible. Sur un écran étroit, c'est le nom du compte qui se retire. */}
+      <div className={`site-header-inner ${user ? (isStaff(user) ? "header-staff" : "header-member") : "header-guest"}`}>
         <Link href="/" className="brand" aria-label="LoulouBrain, retour à l'accueil">
           {site.avatarUrl ? (
             <img className="brand-avatar" src={site.avatarUrl} alt="" width={46} height={46} />
@@ -130,16 +147,10 @@ function Header({ location }: { location: Location }) {
               )}
             </Link>
           ) : site.needsSetup ? null : (
-            <>
-              <LinkButton href={loginHref(from)} small variant="ghost">
-                Connexion
-              </LinkButton>
-              {site.registration !== "closed" && (
-                <LinkButton href={loginHref(from, "inscription")} small variant="primary">
-                  S'inscrire
-                </LinkButton>
-              )}
-            </>
+            // Un seul bouton pour un visiteur : la page de connexion propose aussi de créer un compte.
+            <LinkButton href={loginHref(from)} small variant="primary">
+              Connexion
+            </LinkButton>
           )}
         </nav>
       </div>
@@ -190,15 +201,21 @@ function Routes({ location }: { location: Location }) {
 
   if (path === "/") return <Home />;
 
-  // Les trois vues d'un sujet partagent le même état : passer de l'une à l'autre ne recharge rien.
+  // Un sujet, c'est son arbre. L'adresse dit seulement quel texte est ouvert en lecture :
+  // passer de l'un à l'autre ne recharge rien.
   if ((params = matchPath("/sujet/:slug", path))) {
-    return <TopicPages key={params.slug} slug={params.slug!} view={{ kind: "list" }} />;
+    return <TopicPages key={params.slug} slug={params.slug!} selected={null} />;
   }
-  if ((params = matchPath("/sujet/:slug/arbre", path))) {
-    return <TopicPages key={params.slug} slug={params.slug!} view={{ kind: "tree" }} />;
+  if ((params = matchPath("/sujet/:slug/presentation", path))) {
+    return <TopicPages key={params.slug} slug={params.slug!} selected={ROOT_ID} />;
   }
   if ((params = matchPath("/sujet/:slug/c/:id", path))) {
-    return <TopicPages key={params.slug} slug={params.slug!} view={{ kind: "node", id: params.id! }} />;
+    return <TopicPages key={params.slug} slug={params.slug!} selected={params.id!} />;
+  }
+  // Ancienne adresse de l'arbre, quand il était une page à part.
+  if ((params = matchPath("/sujet/:slug/arbre", path))) {
+    const chosen = location.query.get("c");
+    return <Redirect to={chosen ? nodeHref(params.slug!, chosen) : topicHref(params.slug!)} />;
   }
 
   if (path === "/connexion") return <Login />;
@@ -223,4 +240,11 @@ function Routes({ location }: { location: Location }) {
   }
 
   return <NotFound />;
+}
+
+function Redirect({ to }: { to: string }) {
+  useEffect(() => {
+    navigate(to, { replace: true });
+  }, [to]);
+  return null;
 }

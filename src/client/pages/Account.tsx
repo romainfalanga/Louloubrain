@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { MyActivity, NodeStatus, SessionDTO } from "../../shared/types";
 import { passwordProblem } from "../../shared/validation";
 import { BranchIcon } from "../components/icons";
-import { nodeHref } from "../components/NodeCard";
+import { nodeHref } from "../lib/paths";
 import {
   Author,
   Avatar,

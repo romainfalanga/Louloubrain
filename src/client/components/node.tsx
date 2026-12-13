@@ -1,28 +1,11 @@
-/** Carte d'une contribution dans une liste : réflexion d'un sujet ou rebond sur un texte. */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Anchor, NodeDTO } from "../../shared/types";
+/** Ce qui accompagne un texte partout où il s'affiche : son auteur, son état, le soutien, le menu d'actions. */
+import type { NodeDTO } from "../../shared/types";
 import { count, fullDate, timeAgo } from "../lib/format";
-import { Link, navigate } from "../lib/router";
 import { isStaff, useSession } from "../lib/session";
-import { SelectableText, type AnchoredRebound } from "./SelectableText";
+import type { AnchoredRebound } from "./SelectableText";
 import { useTopicUI } from "./topic-ui";
-import {
-  ArrowRightIcon,
-  BranchIcon,
-  CheckIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FlagIcon,
-  HeartIcon,
-  PenIcon,
-  StarIcon,
-  TrashIcon,
-} from "./icons";
-import { Author, Chip, Menu, type MenuItem } from "./ui";
-
-export function nodeHref(slug: string, id: string): string {
-  return `/sujet/${slug}/c/${id}`;
-}
+import { CheckIcon, EyeIcon, EyeOffIcon, FlagIcon, HeartIcon, PenIcon, StarIcon, TrashIcon } from "./icons";
+import { Author, Chip, type MenuItem } from "./ui";
 
 /** Nom d'un texte en une ligne, pour le titre de sa page et celui de l'onglet. */
 export function nodeHeading(node: NodeDTO): string {
@@ -129,93 +112,5 @@ export function HeartButton({ node }: { node: NodeDTO }) {
       <HeartIcon size={20} filled={on} />
       <span>{node.hearts}</span>
     </button>
-  );
-}
-
-interface NodeCardProps {
-  node: NodeDTO;
-  /** Affiche le passage sur lequel porte cette contribution. */
-  showQuote?: boolean;
-  /** Appelé au survol ou à la prise de focus, pour faire ressortir le passage dans le texte au-dessus. */
-  onHover?: (id: string | null) => void;
-}
-
-export function NodeCard({ node, showQuote = true, onHover }: NodeCardProps) {
-  const ui = useTopicUI();
-  const menu = useNodeMenu(node);
-  const ref = useRef<HTMLElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const tree = ui.store.tree();
-  const rebounds = tree.descendants.get(node.id) ?? 0;
-  const children = tree.children.get(node.id);
-  const anchors = useMemo(() => anchorsOf(children), [children]);
-  const href = nodeHref(ui.store.slug, node.id);
-  const flashing = ui.flashId === node.id;
-  const removed = node.status === "deleted";
-  const canRebound = ui.canWrite && node.status === "published";
-
-  useEffect(() => {
-    if (flashing) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [flashing]);
-
-  // Dans une liste, un long texte est coupé après quelques lignes. On le signale seulement s'il l'est vraiment.
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const text = body.current?.firstElementChild;
-    if (!text) return;
-    const measure = () => setCut(text.scrollHeight > text.clientHeight + 2);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(text);
-    return () => observer.disconnect();
-  }, [node.body, removed]);
-
-  return (
-    <article
-      ref={ref}
-      className={`node-card ${flashing ? "node-card-flash" : ""} ${removed ? "node-card-removed" : ""} ${node.status === "hidden" || node.status === "pending" ? "node-card-offline" : ""}`}
-      onMouseEnter={onHover ? () => onHover(node.id) : undefined}
-      onMouseLeave={onHover ? () => onHover(null) : undefined}
-      onFocus={onHover ? () => onHover(node.id) : undefined}
-      onBlur={onHover ? () => onHover(null) : undefined}
-    >
-      <header className="node-head">
-        <NodeMeta node={node} />
-        <Menu label="Actions sur ce texte" items={menu} />
-      </header>
-      <NodeChips node={node} />
-      {showQuote && node.anchor && <blockquote className="quote quote-small">{node.anchor.quote}</blockquote>}
-      {removed ? (
-        <p className="node-removed">Ce texte a été supprimé par son auteur.</p>
-      ) : (
-        <div className="node-body" ref={body}>
-          <SelectableText
-            className="node-body-text"
-            text={node.body}
-            anchors={anchors}
-            onPick={canRebound ? (anchor: Anchor) => ui.compose({ parent: node, anchor }) : undefined}
-            onMarkClick={(ids) => navigate(`${href}?p=${ids.join(",")}`)}
-          />
-          {cut && (
-            <Link href={href} className="node-more">
-              Lire la suite
-            </Link>
-          )}
-        </div>
-      )}
-      <footer className="node-foot">
-        {!removed && <HeartButton node={node} />}
-        {canRebound && (
-          <button type="button" className="node-link" onClick={() => ui.compose({ parent: node, anchor: null })}>
-            <BranchIcon size={19} />
-            <span>Rebondir</span>
-          </button>
-        )}
-        <Link href={href} className="node-link node-link-quiet">
-          <span>{rebounds > 0 ? count(rebounds, "rebond") : "Ouvrir"}</span>
-          <ArrowRightIcon size={17} />
-        </Link>
-      </footer>
-    </article>
   );
 }

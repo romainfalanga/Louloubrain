@@ -1,5 +1,5 @@
 /**
- * Ce qui est commun aux pages d'un sujet : l'éditeur de texte, les confirmations,
+ * Ce qui sert partout dans la page d'un sujet : l'éditeur de texte, les confirmations,
  * le signalement, et l'invitation à se connecter quand une action le demande.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -8,7 +8,8 @@ import { excerpt, normalizeBody } from "../../shared/text";
 import type { Anchor, NodeDTO } from "../../shared/types";
 import { errorMessage } from "../lib/api";
 import { clearDraft, readDraft, saveIntent, takeIntent, writeDraft } from "../lib/drafts";
-import { loginHref, navigate, useLocation } from "../lib/router";
+import { openReading } from "../lib/paths";
+import { loginHref, useLocation } from "../lib/router";
 import { isStaff, useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import type { TopicStore } from "../lib/topic-store";
@@ -132,25 +133,11 @@ export function TopicUIProvider({ store, children }: { store: TopicStore; childr
           target={open.target}
           onClose={() => setOpen(null)}
           onDone={(node) => {
-            const parentId = open.target.parent?.id ?? null;
             setOpen(null);
             flash(node.id);
-            // Un rebond écrit depuis une liste n'apparaît pas sur la page en cours : on propose d'aller le voir.
-            const parentPath = parentId ? `/sujet/${store.slug}/c/${parentId}` : null;
-            const shownHere = parentPath === null || location.path === parentPath || location.path.endsWith("/arbre");
-            toast(
-              node.status === "pending" ? "C'est envoyé ! Ton texte sera visible après validation par l'équipe." : "C'est publié !",
-              "ok",
-              shownHere || !parentPath
-                ? undefined
-                : {
-                    label: "Voir",
-                    run: () => {
-                      navigate(parentPath);
-                      flash(node.id);
-                    },
-                  },
-            );
+            // Le nouveau texte s'ouvre dans l'arbre : on voit tout de suite où il est venu se placer.
+            openReading(store.slug, node.id);
+            toast(node.status === "pending" ? "C'est envoyé ! Ton texte sera visible après validation par l'équipe." : "C'est publié !", "ok");
           }}
         />
       )}

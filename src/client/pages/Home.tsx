@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { excerpt } from "../../shared/text";
 import type { TopicDTO } from "../../shared/types";
-import { ArrowRightIcon, Bow, BranchIcon, PenIcon, PlusIcon, Sparkle } from "../components/icons";
+import { ArrowRightIcon, BranchIcon, PenIcon, PlusIcon, Sparkle } from "../components/icons";
 import { Button, Chip, EmptyState, LinkButton, Notice, Spinner, WindowCard } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { count, timeAgo, typo } from "../lib/format";
@@ -34,15 +34,10 @@ export function Home() {
   return (
     <div className="page home">
       <section className="hero">
-        <p className="hero-kicker">
-          <Bow size={30} />
-          <span>L'espace de réflexion de la communauté de Louloutic</span>
-          <Bow size={30} />
-        </p>
         <h1 className="hero-title">Réfléchissons ensemble</h1>
         <p className="hero-text">
-          Louloutic lance un sujet. Tu partages ta réflexion. Les autres rebondissent dessus, passage par passage, et les idées
-          poussent comme un arbre.
+          Louloutic lance un sujet. Tu partages ta réflexion. Les autres rebondissent dessus, passage par passage, et la réflexion
+          pousse comme un arbre.
         </p>
         {!user && !site.needsSetup && (
           <div className="hero-actions">
