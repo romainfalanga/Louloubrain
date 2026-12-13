@@ -34,6 +34,7 @@ Tout tourne chez Cloudflare, sans serveur à entretenir.
 | `src/worker/index.ts` | Le Worker. Il reçoit les requêtes `/api/*`, vérifie leur origine, applique les limites de débit et gère le cookie de session. |
 | `src/worker/db` | La base de données. Elle vit dans un Durable Object SQLite unique (`LoulouBrainDB`), hébergé en Europe. Chaque opération s'exécute dans une transaction. |
 | `src/shared` | Le code commun au navigateur et au serveur : limites, validation, calcul des passages, arbre. |
+| `standalone` | Une autre façon de mettre en ligne, où le Worker sert lui-même les fichiers de l'interface. Voir plus bas. |
 | `tests` | Tests unitaires, tests de l'API dans le moteur de Cloudflare, et parcours complets dans un navigateur. |
 
 Quelques choix à connaître :
@@ -122,6 +123,28 @@ Le site doit tourner pendant ce temps (`npm run dev` dans un autre terminal). Le
    ```
 
 Pour vérifier que le site répond, ouvre `https://ton-adresse/api/health`. La réponse donne la version du schéma et le lieu d'hébergement de la base. Si elle contient `"jurisdiction":"eu"` et `"confirmed":true`, la base est bien hébergée dans l'Union européenne.
+
+### Si l'envoi des fichiers statiques est impossible
+
+La commande `npm run deploy` confie les fichiers de l'interface à l'hébergement statique de Cloudflare. Certains environnements ne peuvent pas faire cet envoi. C'est le cas d'une session Claude dans le cloud, parce que sa connexion à Cloudflare remplace le jeton que cet envoi demande. Utilise alors la version autonome.
+
+```bash
+npm run deploy:standalone
+```
+
+Dans cette version, le Worker garde les fichiers de l'interface en mémoire et les sert lui-même. Le site se comporte de la même façon pour les visiteurs, avec les mêmes en-têtes de sécurité, lus dans `public/_headers`. La différence est le coût. Chaque fichier demandé compte comme une requête du Worker, alors que l'hébergement statique ne compte rien.
+
+Les deux commandes mettent à jour le même site et la même base. On peut passer de l'une à l'autre à tout moment.
+
+Pour essayer la version autonome en local :
+
+```bash
+npm run build:standalone
+```
+
+```bash
+npx wrangler dev --config dist/standalone/wrangler.json
+```
 
 ## Règles à respecter
 

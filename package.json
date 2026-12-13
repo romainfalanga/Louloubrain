@@ -10,13 +10,15 @@
   "scripts": {
     "dev": "vite",
     "build": "npm run typecheck && vite build",
+    "build:standalone": "npm run build && node standalone/build.mjs",
     "preview": "vite preview",
     "typecheck": "npm run types && tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.test.json",
     "types": "wrangler types src/worker/worker-configuration.d.ts",
     "test": "vitest run",
     "test:e2e": "node tests/e2e/run.mjs",
     "deploy": "npm run build && wrangler deploy",
-    "check": "npm run typecheck && npm test && vite build"
+    "deploy:standalone": "npm run build:standalone && wrangler deploy --config dist/standalone/wrangler.json",
+    "check": "npm run typecheck && npm test && vite build && node standalone/build.mjs"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "^5.3.1",
