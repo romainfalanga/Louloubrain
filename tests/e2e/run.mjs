@@ -85,6 +85,7 @@ const TEXT = {
   bobIntro: "Un horaire fixe aide à s'organiser. On sait quand se retrouver, et ça crée une habitude.",
   premoderated: "Ce texte attend la relecture de l'équipe avant d'être visible par tout le monde.",
   mobile: "Écrit depuis un téléphone, pour vérifier la barre du bas.",
+  longTail: "Et voici un rebond de plus, publié tout au bout d'une longue liste.",
 };
 
 /* ---- Outils ---- */
@@ -409,9 +410,12 @@ step("L'autrice est prévenue en direct", async () => {
 });
 
 step("Un soutien se voit en direct", async () => {
-  const heart = bob.page.locator(".focus").getByRole("button", { name: "Soutenir ce texte" });
+  const heart = bob.page.locator(".focus").getByRole("button", { name: "Soutenir ce texte, 0 soutien" });
   await heart.click();
-  await see(bob.page.locator(".focus").getByRole("button", { name: "Retirer mon soutien" }), "le soutien pris en compte");
+  await see(
+    bob.page.locator(".focus").getByRole("button", { name: "Soutenir ce texte, 1 soutien", pressed: true }),
+    "le soutien pris en compte",
+  );
   await until("le soutien affiché chez Ana", async () =>
     (await card(ana.page, TEXT.ana).locator(".heart span").innerText()).trim() === "1",
   );
@@ -741,6 +745,41 @@ step("Avec un code d'accès, on ne s'inscrit pas sans le bon code", async () => 
   await cleo.context.close();
 });
 
+step("L'équipe met une image de profil au site, puis la retire", async () => {
+  const page = admin.page;
+  await go(page, "/admin/reglages");
+  await see(page.getByRole("heading", { name: "Image de profil du site" }), "la carte de l'image de profil");
+  if ((await page.locator(".brand-avatar").count()) > 0) {
+    console.log("    (le site a déjà une image de profil : étape passée pour ne pas y toucher)");
+    return;
+  }
+  // Un carré rose de 8 pixels, au format PNG.
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 8;
+    canvas.height = 8;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#f8a8b6";
+    context.fillRect(0, 0, 8, 8);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await page.locator('input[type="file"]').setInputFiles({ name: "profil.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await toast(page, "Image de profil enregistrée.");
+  const shown = page.locator(".brand-avatar");
+  await see(shown, "l'image de profil dans l'en-tête");
+  await until("l'image de profil chargée", () => shown.evaluate((image) => image.complete && image.naturalWidth > 0));
+  // Elle est servie à tout le monde, sans compte.
+  const guest = await open("visiteur de l'image");
+  await go(guest.page, "/");
+  await until("l'image de profil chargée pour un visiteur", () =>
+    guest.page.locator(".brand-avatar").evaluate((image) => image.complete && image.naturalWidth > 0),
+  );
+  await guest.context.close();
+  await page.getByRole("button", { name: "Retirer l'image" }).click();
+  await toast(page, "Image de profil retirée.");
+  await gone(shown, "l'image de profil dans l'en-tête");
+});
+
 step("Le compte liste les textes et change de mot de passe", async () => {
   const page = ana.page;
   await go(page, "/compte");
@@ -831,6 +870,100 @@ step("Sur un téléphone, tout tient dans l'écran et la sélection propose une 
   await go(page, "/compte");
   await fits("compte");
   await phone.context.close();
+});
+
+step("L'équipe nomme une modératrice, qui accède à la modération", async () => {
+  const page = admin.page;
+  await go(page, "/admin/membres");
+  await page.getByLabel("Chercher un membre").fill(ANA.pseudo);
+  const row = page.locator(".admin-row", { hasText: ANA.pseudo });
+  await see(row, "Ana dans la liste des membres");
+  await menu(row, `Actions pour ${ANA.pseudo}`, "Nommer à la modération");
+  await toast(page, `${ANA.pseudo} fait partie de la modération.`);
+  // Chez Ana, le lien vers l'espace de l'équipe apparaît. Elle n'y voit que ce qui concerne la modération.
+  await go(ana.page, "/");
+  await ana.page.getByRole("link", { name: /^Admin/ }).click();
+  await until("l'arrivée d'Ana dans l'espace de l'équipe", () => pathOf(ana.page).startsWith("/admin"));
+  const tabs = ana.page.locator(".tabs");
+  await see(tabs.getByRole("link", { name: /^Modération/ }), "la rubrique Modération");
+  await see(tabs.getByRole("link", { name: /^Membres/ }), "la rubrique Membres");
+  equal(await tabs.getByRole("link").count(), 2, "Nombre de rubriques pour une modératrice");
+  // Les réglages et les sujets restent réservés à l'administration.
+  const refused = await api(ana, "GET", "/api/admin/settings");
+  equal(refused.status, 403, "Réponse aux réglages demandés par une modératrice");
+  // Depuis un sujet, elle peut masquer un texte.
+  await go(ana.page, `/sujet/${state.slug}/c/${state.bobNode}`);
+  await ana.page.locator(".focus").getByRole("button", { name: "Actions sur ce texte" }).click();
+  await see(ana.page.getByRole("menuitem", { name: "Masquer" }), "l'action « Masquer » pour une modératrice");
+  await ana.page.keyboard.press("Escape");
+  await menu(row, `Actions pour ${ANA.pseudo}`, "Retirer de la modération");
+  await toast(page, `${ANA.pseudo} ne fait plus partie de l'équipe.`);
+  await go(ana.page, "/");
+  await signedInAs(ana.page, ANA);
+  equal(await ana.page.getByRole("link", { name: /^Admin/ }).count(), 0, "Lien « Admin » après le retrait de la modération");
+});
+
+step("L'équipe exporte l'arbre du sujet en texte", async () => {
+  const page = admin.page;
+  await go(page, `/sujet/${state.slug}/arbre`);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Exporter" }).click()]);
+  equal(download.suggestedFilename(), `${state.slug}.md`, "Nom du fichier exporté");
+  const text = readFileSync(await download.path(), "utf8");
+  equal(text.startsWith(`# ${TOPIC.title}`), true, "Titre du sujet en tête de l'export");
+  equal(text.includes(TEXT.ana), true, "Réflexion d'Ana dans l'export");
+  equal(text.includes(`(sur « ${TEXT.anaPassage} »)`), true, "Passage cité dans l'export");
+  equal(text.includes(`**${BOB.pseudo}**`), true, "Auteur d'un rebond dans l'export");
+});
+
+step("Une longue liste s'affiche par pages de trente", async () => {
+  // L'équipe n'a pas de limite d'écriture. Elle remplit le sujet par l'API, depuis un autre poste.
+  const robot = await open("équipe, par l'API");
+  const signed = await api(robot, "POST", "/api/auth/login", { email: ADMIN.email, key: keyOf(ADMIN.email, ADMIN.password) });
+  equal(signed.status, 200, "Connexion de l'équipe par l'API");
+  const post = async (data) => {
+    const answer = await api(robot, "POST", `/api/topics/${state.slug}/nodes`, data);
+    if (answer.status >= 300) throw new Error(`Texte refusé par l'API (${answer.status})`);
+    return answer.body;
+  };
+  const first = await post({ body: "Première réflexion d'une longue série, pour vérifier l'affichage par pages." });
+  for (let i = 2; i <= 32; i++) await post({ body: `Réflexion numéro ${i} d'une longue série.` });
+  for (let i = 1; i <= 31; i++) await post({ parentId: first.id, body: `Rebond numéro ${i} d'une longue série.` });
+  const snapshot = (await api(robot, "GET", `/api/topics/${state.slug}`)).body.snapshot;
+  const roots = snapshot.nodes.filter((node) => node.parentId === null).length;
+  await robot.context.close();
+
+  const page = admin.page;
+  await go(page, `/sujet/${state.slug}`);
+  const cards = page.locator(".node-list .node-card");
+  await until("les trente premières réflexions", async () => (await cards.count()) === 30);
+  const more = page.locator(".list-more button");
+  await see(more, "le bouton qui affiche la suite");
+  equal((await more.innerText()).trim(), `Afficher ${roots - 30} réflexions de plus`, "Libellé du bouton de suite");
+  // En approchant du bas de la liste, la suite arrive toute seule.
+  await more.scrollIntoViewIfNeeded();
+  await until("toutes les réflexions affichées", async () => (await cards.count()) === roots);
+  await gone(more, "le bouton de suite, une fois tout affiché");
+  // En revenant d'un texte, on retrouve la liste telle qu'on l'avait laissée, au même endroit.
+  await cards.last().scrollIntoViewIfNeeded();
+  const left = await page.evaluate(() => window.scrollY);
+  await cards.last().locator("a.node-link-quiet").click();
+  await until("l'ouverture du dernier texte de la liste", () => pathOf(page).includes("/c/"));
+  await page.goBack();
+  await until("la liste entière au retour", async () => (await cards.count()) === roots);
+  await until("le retour au même endroit de la page", async () => Math.abs((await page.evaluate(() => window.scrollY)) - left) < 200);
+
+  // Un texte très discuté : trente rebonds d'abord. Celui qu'on publie se montre, même s'il arrive au bout de la liste.
+  await go(page, `/sujet/${state.slug}/c/${first.id}`);
+  await until("les trente premiers rebonds", async () => (await cards.count()) === 30);
+  await see(page.locator(".list-more button", { hasText: "Afficher 1 rebond de plus" }), "le bouton « Afficher 1 rebond de plus »");
+  await page.getByRole("button", { name: "Rebondir sur l'ensemble" }).click();
+  await write(page, "Rebondir sur ce texte", TEXT.longTail);
+  await toast(page, "C'est publié");
+  await until("la liste dépliée jusqu'au nouveau rebond", async () => (await cards.count()) === 32);
+  await until("le nouveau rebond amené à l'écran", async () => {
+    const box = await card(page, TEXT.longTail).boundingBox();
+    return box !== null && box.y >= 0 && box.y + box.height <= 900;
+  });
 });
 
 step("Le ménage : le sujet et les comptes de test sont supprimés", async () => {
