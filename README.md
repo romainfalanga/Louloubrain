@@ -42,7 +42,7 @@ Quelques choix à connaître :
 - **Mots de passe.** Le mot de passe ne quitte jamais le navigateur. Celui-ci en dérive une clé (PBKDF2, 600 000 tours) et n'envoie que cette clé. Le serveur n'en garde qu'une empreinte.
 - **Passages.** Un rebond garde la position du passage et son texte exact. Si la présentation d'un sujet est modifiée, le passage est retrouvé par son contenu.
 - **Direct.** Chaque changement d'un sujet porte un numéro. Le navigateur détecte ainsi un message manqué et recharge le sujet de lui-même.
-- **Garde-fous.** Limites par adresse IP et par compte, taille maximale des requêtes, politique de sécurité stricte dans `public/_headers`.
+- **Garde-fous.** Limites de débit par adresse IP et par compte, taille maximale des requêtes, politique de sécurité stricte dans `public/_headers`. Les limites par adresse IP sont appliquées deux fois. Les compteurs de Cloudflare, approximatifs, écartent le gros d'un afflux. La base applique ensuite les mêmes limites de façon exacte (`src/worker/db/gate.ts`).
 
 Le schéma de la base est dans `src/worker/db/schema.ts`.
 
@@ -122,7 +122,7 @@ Le site doit tourner pendant ce temps (`npm run dev` dans un autre terminal). Le
    npx wrangler secret delete SETUP_TOKEN
    ```
 
-Pour vérifier que le site répond, ouvre `https://ton-adresse/api/health`. La réponse donne la version du schéma et le lieu d'hébergement de la base. Si elle contient `"jurisdiction":"eu"` et `"confirmed":true`, la base est bien hébergée dans l'Union européenne.
+Pour vérifier que le site répond, ouvre `https://ton-adresse/api/health`. La réponse donne la version du schéma et le lieu d'hébergement de la base. Si elle contient `"jurisdiction":"eu"` et `"confirmed":true`, la base est bien hébergée dans l'Union européenne. Le champ `edgeLimiter` indique que le compteur de débit de Cloudflare répond.
 
 ### Si l'envoi des fichiers statiques est impossible
 
