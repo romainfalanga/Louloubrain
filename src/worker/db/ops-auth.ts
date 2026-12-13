@@ -98,7 +98,7 @@ function createUser(
 /** Ouvre une session pour ce compte et renvoie ce que le navigateur doit savoir après une connexion. */
 function signIn(cx: Cx, user: UserRow): SessionDTO {
   cx.setSession(openSession(cx, user.id));
-  return { user: toMeDTO(user), site: readSite(cx.store) };
+  return { user: toMeDTO(user, cx.store), site: readSite(cx.store) };
 }
 
 /* Tentatives de connexion ratées, gardées en mémoire le temps de vie de l'objet. */
@@ -108,7 +108,7 @@ const FAILURE_LIMIT = 10;
 
 export const authOps = {
   "site.get"(cx: Cx): SessionDTO {
-    return { user: cx.viewer ? toMeDTO(cx.viewer) : null, site: readSite(cx.store) };
+    return { user: cx.viewer ? toMeDTO(cx.viewer, cx.store) : null, site: readSite(cx.store) };
   },
 
   "setup.create"(cx: Cx, args: { setupToken: string; pseudo: string; email: string; key: string }): SessionDTO {

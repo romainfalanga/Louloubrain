@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NodeDTO, TopicResponse } from "../../src/shared/types";
-import { admin, Browser, member, topic, unique, type Account } from "./helpers";
+import { admin, Browser, member, tick, topic, unique, type Account } from "./helpers";
 
 async function load(who: Account | Browser, slug: string): Promise<TopicResponse> {
   const browser = who instanceof Browser ? who : who.browser;
@@ -297,7 +297,7 @@ describe("soutiens", () => {
 });
 
 describe("rebonds reçus", () => {
-  it("préviennent l'auteur du texte, puis la pastille repart de zéro", async () => {
+  it("préviennent l'auteur du texte, et restent nouveaux tant qu'il ne les a pas vus", async () => {
     const owner = await admin();
     const alice = await member();
     const bob = await member();
@@ -324,8 +324,66 @@ describe("rebonds reçus", () => {
     expect(activity.contributions.map((c: { id: string }) => c.id)).toContain(root.id);
     expect(activity.contributions.find((c: { id: string }) => c.id === root.id).rebounds).toBe(2);
 
-    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(0);
-    expect((await alice.browser.get("/api/me/activity")).data.received[0].fresh).toBe(false);
+    // Lire la liste ne change rien : la relire tout de suite montre encore la nouveauté.
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(1);
+    expect((await alice.browser.get("/api/me/activity")).data.received[0].fresh).toBe(true);
+
+    // Un rebond arrive entre la lecture de la liste et le moment où Alice dit l'avoir vue.
+    await tick();
+    const late = await post(bob, subject.slug, "Bob ajoute une remarque.", root.id);
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(2);
+    expect((await alice.browser.post("/api/me/activity/seen", { until: activity.seenUntil })).data).toEqual({ unread: 1 });
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(1);
+    const second = (await alice.browser.get("/api/me/activity")).data;
+    expect(second.received.map((item: { id: string; fresh: boolean }) => [item.id, item.fresh])).toEqual([
+      [late.id, true],
+      [reply.id, false],
+    ]);
+    expect((await alice.browser.post("/api/me/activity/seen", { until: second.seenUntil })).data).toEqual({ unread: 0 });
+    expect((await alice.browser.get("/api/me/activity")).data.received.every((item: { fresh: boolean }) => !item.fresh)).toBe(true);
+    // Un instant dans le futur ne fait pas passer pour vus les rebonds à venir.
+    await alice.browser.post("/api/me/activity/seen", { until: Date.now() + 3_600_000 });
+    await tick();
+    await post(bob, subject.slug, "Bob revient encore.", root.id);
+    expect((await alice.browser.get("/api/me/activity")).data.received[0].fresh).toBe(true);
+
     expect((await new Browser().get("/api/me/activity")).status).toBe(401);
+    expect((await new Browser().post("/api/me/activity/seen", { until: 1 })).status).toBe(401);
+    expect((await alice.browser.post("/api/me/activity/seen", { until: "hier" })).status).toBe(400);
+  });
+
+  it("d'un sujet relu avant publication ne sont annoncés qu'une fois validés", async () => {
+    const owner = await admin();
+    const alice = await member();
+    const bob = await member();
+    const subject = await topic(owner);
+    const root = await post(alice, subject.slug, "Une idée d'Alice, avant la relecture.");
+    await owner.browser.patch(`/api/topics/${subject.id}`, { premoderated: true });
+
+    const reply = await post(bob, subject.slug, "Un rebond qui attend d'être relu.", root.id);
+    expect(reply.status).toBe("pending");
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(0);
+    // Alice consulte son compte pendant que le rebond attend : il n'y figure pas.
+    const before = (await alice.browser.get("/api/me/activity")).data;
+    expect(before.received).toHaveLength(0);
+    await alice.browser.post("/api/me/activity/seen", { until: before.seenUntil });
+
+    await tick();
+    await owner.browser.post(`/api/nodes/${reply.id}/moderate`, { action: "publish" });
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(1);
+    // Écrit avant sa dernière visite, mais publié après : il est bien nouveau pour elle.
+    expect((await alice.browser.get("/api/me/activity")).data.received[0]).toMatchObject({ id: reply.id, fresh: true });
+
+    // Masqué puis republié, il n'est pas annoncé une seconde fois.
+    await owner.browser.post(`/api/nodes/${reply.id}/moderate`, { action: "hide" });
+    await owner.browser.post(`/api/nodes/${reply.id}/moderate`, { action: "publish" });
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(1);
+
+    // Un texte refusé d'abord, puis accepté, est annoncé à ce moment-là.
+    const refused = await post(bob, subject.slug, "Un second rebond, d'abord refusé.", root.id);
+    await owner.browser.post(`/api/nodes/${refused.id}/moderate`, { action: "hide" });
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(1);
+    await owner.browser.post(`/api/nodes/${refused.id}/moderate`, { action: "publish" });
+    expect((await alice.browser.get("/api/session")).data.user.unread).toBe(2);
   });
 });

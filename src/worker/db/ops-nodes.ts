@@ -220,6 +220,7 @@ export const nodeOps = {
     );
     if (twin) return toNodeDTO(twin);
 
+    const status = topic.premoderated === 1 && !staff ? "pending" : "published";
     const row: NodeRow = {
       id: newId(),
       topic_id: topic.id,
@@ -230,18 +231,19 @@ export const nodeOps = {
       anchor_start: anchor?.start ?? null,
       anchor_end: anchor?.end ?? null,
       anchor_quote: anchor?.quote ?? null,
-      status: topic.premoderated === 1 && !staff ? "pending" : "published",
+      status,
       featured: 0,
       hearts: 0,
       created_at: cx.now,
       edited_at: null,
+      published_at: status === "published" ? cx.now : null,
       author_pseudo: user.pseudo,
       author_role: user.role,
     };
     cx.store.run(
       `INSERT INTO contributions
-         (id, topic_id, parent_id, depth, author_id, body, anchor_start, anchor_end, anchor_quote, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, topic_id, parent_id, depth, author_id, body, anchor_start, anchor_end, anchor_quote, status, created_at, published_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
       row.topic_id,
       row.parent_id,
@@ -253,6 +255,7 @@ export const nodeOps = {
       row.anchor_quote,
       row.status,
       row.created_at,
+      row.published_at,
     );
     const dto = toNodeDTO(row);
     if (row.status === "published") {
@@ -394,9 +397,15 @@ export const nodeOps = {
         if (node.status === "published" || node.status === "deleted") return { ok: true };
         // Une contribution effacée par son auteur pendant qu'elle était masquée ne revient que comme coquille vide.
         const status = node.body === "" && node.author_id === null ? "deleted" : "published";
-        cx.store.run("UPDATE contributions SET status = ? WHERE id = ?", status, node.id);
+        cx.store.run(
+          "UPDATE contributions SET status = ?, published_at = IFNULL(published_at, ?) WHERE id = ?",
+          status,
+          cx.now,
+          node.id,
+        );
         logModeration(cx, node.status === "pending" ? "valider" : "republier", node.id);
-        if (node.status === "pending") notifyParentAuthor(cx, node.parent_id, node.author_id);
+        // L'auteur du texte parent est prévenu une seule fois, la première fois que le rebond devient visible.
+        if (status === "published" && node.published_at === null) notifyParentAuthor(cx, node.parent_id, node.author_id);
         cx.cache.rebuild(node.topic_id);
         // Toute la branche peut réapparaître d'un coup : chacun recharge le sujet.
         cx.emit(node.topic_id, { t: "reload" });

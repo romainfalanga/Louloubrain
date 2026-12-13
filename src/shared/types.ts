@@ -16,6 +16,8 @@ export interface MeDTO extends UserDTO {
   createdAt: number;
   /** Rebonds reçus sur mes textes depuis ma dernière visite de la page d'activité. */
   unread: number;
+  /** Pour l'équipe : textes en attente de validation et textes signalés. Toujours 0 pour un membre. */
+  todo: number;
 }
 
 export interface SiteDTO {
@@ -91,6 +93,8 @@ export interface TopicResponse {
   snapshot: TopicSnapshot;
   mine: TopicMine;
   online: number;
+  /** Numéro du dernier changement contenu dans cette réponse. */
+  seq: number;
 }
 
 /** Une de mes contributions, dans la liste de mon compte. */
@@ -119,6 +123,8 @@ export interface ActivityItem {
 export interface MyActivity {
   received: ActivityItem[];
   contributions: MyContribution[];
+  /** Instant de cette lecture, à renvoyer au serveur pour dire jusqu'où les rebonds ont été vus. */
+  seenUntil: number;
 }
 
 /** Événements poussés en direct par WebSocket. */
@@ -130,6 +136,13 @@ export type LiveEvent =
   | { t: "online"; n: number }
   | { t: "reload" }
   | { t: "closed" };
+
+/**
+ * Ce qui circule réellement sur la connexion en direct.
+ * `seq` numérote les changements d'un sujet, sans trou. Le nombre de personnes présentes n'en porte pas.
+ * « hello » ouvre la connexion et dit où en est le sujet à cet instant.
+ */
+export type LiveMessage = (LiveEvent & { seq?: number }) | { t: "hello"; seq: number };
 
 export interface ApiErrorBody {
   error: { code: string; message: string };

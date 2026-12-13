@@ -33,6 +33,8 @@ export interface TopicRow {
   n_reflections: number;
   n_replies: number;
   last_activity_at: number | null;
+  /** Numéro du dernier changement diffusé en direct pour ce sujet. */
+  seq: number;
   /* jointure facultative sur l'auteur */
   author_pseudo?: string | null;
   author_role?: Role | null;
@@ -53,6 +55,8 @@ export interface NodeRow {
   hearts: number;
   created_at: number;
   edited_at: number | null;
+  /** Date de première publication. Vide tant que le texte n'a jamais été visible. */
+  published_at: number | null;
   /* jointure facultative sur l'auteur */
   author_pseudo?: string | null;
   author_role?: Role | null;
@@ -189,7 +193,25 @@ export function toUserDTO(row: Pick<UserRow, "id" | "pseudo" | "role">): UserDTO
   return { id: row.id, pseudo: row.pseudo, role: row.role };
 }
 
-export function toMeDTO(row: UserRow): MeDTO {
+/** Ce qui attend l'équipe de modération. Les deux requêtes passent par des index partiels : elles ne lisent que ces lignes. */
+export function moderationCounts(store: Store): { pending: number; reports: number } {
+  return {
+    pending: store.scalar(
+      `SELECT COUNT(*) FROM contributions INDEXED BY contributions_review
+       WHERE status IN ('pending', 'hidden') AND status = 'pending'`,
+    ),
+    reports: store.scalar(
+      "SELECT COUNT(DISTINCT contribution_id) FROM reports INDEXED BY reports_open WHERE resolved_at IS NULL",
+    ),
+  };
+}
+
+export function toMeDTO(row: UserRow, store: Store): MeDTO {
+  let todo = 0;
+  if (row.role !== "member") {
+    const counts = moderationCounts(store);
+    todo = counts.pending + counts.reports;
+  }
   return {
     id: row.id,
     pseudo: row.pseudo,
@@ -197,6 +219,7 @@ export function toMeDTO(row: UserRow): MeDTO {
     email: row.email,
     createdAt: row.created_at,
     unread: row.unread,
+    todo,
   };
 }
 

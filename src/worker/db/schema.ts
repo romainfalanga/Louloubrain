@@ -121,4 +121,19 @@ export const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+
+  /* 2 — date de première publication d'une contribution.
+     Elle diffère de la date d'écriture quand le texte a d'abord attendu une validation :
+     c'est elle qui dit si un rebond est nouveau pour la personne qui le reçoit. */
+  `
+  ALTER TABLE contributions ADD COLUMN published_at INTEGER;
+  UPDATE contributions SET published_at = created_at WHERE status <> 'pending';
+  `,
+
+  /* 3 — numéro d'ordre des changements d'un sujet.
+     Chaque changement diffusé en direct porte le numéro suivant. Le navigateur sait ainsi
+     si l'état qu'il a chargé contient déjà un changement, et s'il en a manqué un. */
+  `
+  ALTER TABLE topics ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AdminOverview, NodeDTO, TopicResponse } from "../../src/shared/types";
+import type { AdminOverview, NodeDTO, SessionDTO, TopicResponse } from "../../src/shared/types";
 import { admin, Browser, member, topic, type Account } from "./helpers";
 
 async function load(who: Account | Browser, slug: string): Promise<TopicResponse> {
@@ -93,8 +93,14 @@ describe("signalements", () => {
     expect(item.reports.map((report) => report.reason)).toContain("Hors sujet et agressif.");
     expect(item.topic.slug).toBe(subject.slug);
 
+    // L'équipe voit dès son arrivée sur le site qu'il y a quelque chose à regarder. Les membres, non.
+    const before = (await owner.browser.get<SessionDTO>("/api/session")).data.user!.todo;
+    expect(before).toBeGreaterThanOrEqual(2);
+    expect((await bob.browser.get<SessionDTO>("/api/session")).data.user!.todo).toBe(0);
+
     // Classer sans suite : le texte reste en ligne.
     expect((await owner.browser.post(`/api/admin/reports/${other.id}/resolve`)).status).toBe(200);
+    expect((await owner.browser.get<SessionDTO>("/api/session")).data.user!.todo).toBe(before - 1);
     // Masquer : le texte et tout ce qui en découle disparaissent pour le public.
     expect((await owner.browser.post(`/api/nodes/${root.id}/moderate`, { action: "hide" })).status).toBe(200);
 

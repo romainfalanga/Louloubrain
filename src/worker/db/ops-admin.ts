@@ -13,6 +13,7 @@ import {
   countUsers,
   fail,
   logModeration,
+  moderationCounts,
   requireAdmin,
   requireStaff,
   toNodeDTO,
@@ -130,13 +131,7 @@ export const adminOps = {
         users: countUsers(cx),
         topics: cx.store.scalar("SELECT COUNT(*) FROM topics"),
         contributions: cx.store.scalar("SELECT IFNULL(SUM(n_reflections + n_replies), 0) FROM topics"),
-        pending: cx.store.scalar(
-          `SELECT COUNT(*) FROM contributions INDEXED BY contributions_review
-           WHERE status IN ('pending', 'hidden') AND status = 'pending'`,
-        ),
-        reports: cx.store.scalar(
-          "SELECT COUNT(DISTINCT contribution_id) FROM reports INDEXED BY reports_open WHERE resolved_at IS NULL",
-        ),
+        ...moderationCounts(cx.store),
       },
       pending: readQueue(cx, "pending"),
       reports: readReports(cx),

@@ -9,7 +9,7 @@
  * Cela effacerait toutes les données.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { LiveEvent } from "../../shared/types";
+import type { LiveEvent, LiveMessage } from "../../shared/types";
 import { readSessionCookie } from "../cookies";
 import { Fail, isStaff, Raw, Store, type Bindings, type CallCx, type Cx, type Memo } from "./core";
 import { resolveViewer } from "./ops-auth";
@@ -29,12 +29,17 @@ export type CallResult =
 
 const ONLINE_DELAY = 2500;
 const MAX_VIEWERS_PER_TOPIC = 8000;
+/** Le navigateur envoie « ping » toutes les 30 secondes. Sans nouvelles depuis ce délai, la connexion est perdue. */
+const SILENT_AFTER = 100_000;
+/** Durée pendant laquelle le dernier comptage des personnes présentes est réutilisé. */
+const ONLINE_FRESH = 5000;
 
 export class LoulouBrainDB extends DurableObject {
   private readonly store: Store;
   private readonly cache: TopicCache;
   private readonly memo: Memo = { users: null };
   private readonly onlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly onlineCounts = new Map<string, { n: number; at: number }>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -97,7 +102,7 @@ export class LoulouBrainDB extends DurableObject {
     }
 
     const now = Date.now();
-    const pending: [topicId: string, event: LiveEvent][] = [];
+    const pending: { topicId: string; event: LiveEvent; seq?: number }[] = [];
     let session: string | null | undefined;
     const run = handlers[op] as (cx: Cx, args: unknown) => unknown;
     let writesBefore = this.store.writes;
@@ -119,12 +124,17 @@ export class LoulouBrainDB extends DurableObject {
           session = token;
         },
         emit: (topicId, event) => {
-          pending.push([topicId, event]);
+          pending.push({ topicId, event });
         },
-        online: (topicId) => this.ctx.getWebSockets(topicId).length,
+        online: (topicId) => this.online(topicId, now),
       };
-      const data = this.ctx.storage.transactionSync(() => run(cx, args));
-      for (const [topicId, event] of pending) this.broadcast(topicId, event);
+      const data = this.ctx.storage.transactionSync(() => {
+        const result = run(cx, args);
+        // Chaque changement reçoit le numéro suivant de son sujet, dans la même transaction que le changement lui-même.
+        for (const entry of pending) entry.seq = this.nextSeq(entry.topicId);
+        return result;
+      });
+      for (const { topicId, event, seq } of pending) this.broadcast(topicId, event, seq);
       const json = data instanceof Raw ? data.json : JSON.stringify(data);
       return session === undefined ? { ok: true, json } : { ok: true, json, session };
     } catch (error) {
@@ -149,18 +159,30 @@ export class LoulouBrainDB extends DurableObject {
       return new Response("WebSocket attendu", { status: 426 });
     }
     const slug = new URL(request.url).searchParams.get("topic") ?? "";
-    const topic = this.store.first<{ id: string; status: string }>("SELECT id, status FROM topics WHERE slug = ?", slug);
+    const topic = this.store.first<{ id: string; status: string; seq: number }>(
+      "SELECT id, status, seq FROM topics WHERE slug = ?",
+      slug,
+    );
     const allowed =
       topic !== null &&
       (topic.status !== "draft" ||
         isStaff(resolveViewer(this.store, readSessionCookie(request.headers.get("Cookie")), Date.now())));
     if (!topic || !allowed) return new Response("Sujet introuvable", { status: 404 });
-    if (this.ctx.getWebSockets(topic.id).length >= MAX_VIEWERS_PER_TOPIC) {
+    const now = Date.now();
+    if (
+      this.ctx.getWebSockets(topic.id).length >= MAX_VIEWERS_PER_TOPIC &&
+      this.countOnline(topic.id, now) >= MAX_VIEWERS_PER_TOPIC
+    ) {
       return new Response("Trop de monde", { status: 503 });
     }
 
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [topic.id]);
+    // L'heure d'ouverture sert tant que le navigateur n'a pas encore envoyé son premier « ping ».
+    pair[1].serializeAttachment({ at: now });
+    // Le navigateur apprend où en est le sujet : s'il a chargé un état plus ancien, il recharge.
+    const hello: LiveMessage = { t: "hello", seq: topic.seq };
+    pair[1].send(JSON.stringify(hello));
     this.scheduleOnline(topic.id);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -188,10 +210,16 @@ export class LoulouBrainDB extends DurableObject {
     for (const topicId of tags) this.scheduleOnline(topicId);
   }
 
-  private broadcast(topicId: string, event: LiveEvent): void {
+  /** Numéro du prochain changement d'un sujet. Vide si le sujet vient d'être supprimé. */
+  private nextSeq(topicId: string): number | undefined {
+    return this.store.first<{ seq: number }>("UPDATE topics SET seq = seq + 1 WHERE id = ? RETURNING seq", topicId)?.seq;
+  }
+
+  private broadcast(topicId: string, event: LiveEvent, seq?: number): void {
     const sockets = this.ctx.getWebSockets(topicId);
     if (sockets.length === 0) return;
-    const text = JSON.stringify(event);
+    const message: LiveMessage = seq === undefined ? event : { ...event, seq };
+    const text = JSON.stringify(message);
     for (const ws of sockets) {
       try {
         ws.send(text);
@@ -201,6 +229,41 @@ export class LoulouBrainDB extends DurableObject {
     }
   }
 
+  /**
+   * Compte les personnes qui lisent un sujet.
+   * Une connexion coupée brutalement (téléphone qui perd le réseau, onglet endormi) ne prévient pas toujours.
+   * On ne compte donc que celles qui ont donné signe de vie récemment, et on ferme les autres.
+   */
+  private countOnline(topicId: string, now: number): number {
+    let count = 0;
+    for (const ws of this.ctx.getWebSockets(topicId)) {
+      if (ws.readyState !== WebSocket.READY_STATE_OPEN) continue;
+      const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+      const opened = (ws.deserializeAttachment() as { at?: number } | null)?.at ?? 0;
+      if (now - Math.max(pinged, opened) > SILENT_AFTER) {
+        try {
+          ws.close(1001, "connexion inactive");
+        } catch {
+          // Déjà fermée.
+        }
+        continue;
+      }
+      count++;
+    }
+    this.onlineCounts.set(topicId, { n: count, at: now });
+    return count;
+  }
+
+  /** Nombre de personnes présentes, donné avec le sujet au chargement d'une page. */
+  private online(topicId: string, now: number): number {
+    const known = this.onlineCounts.get(topicId);
+    if (known && now - known.at < ONLINE_FRESH) return known.n;
+    const count = this.countOnline(topicId, now);
+    // Le nombre a changé sans que personne ne se connecte ou ne parte : on prévient les personnes présentes.
+    if (known && known.n !== count) this.scheduleOnline(topicId);
+    return count;
+  }
+
   /** Annonce le nombre de personnes présentes, au plus une fois toutes les quelques secondes par sujet. */
   private scheduleOnline(topicId: string): void {
     if (this.onlineTimers.has(topicId)) return;
@@ -208,7 +271,7 @@ export class LoulouBrainDB extends DurableObject {
       topicId,
       setTimeout(() => {
         this.onlineTimers.delete(topicId);
-        this.broadcast(topicId, { t: "online", n: this.ctx.getWebSockets(topicId).length });
+        this.broadcast(topicId, { t: "online", n: this.countOnline(topicId, Date.now()) });
       }, ONLINE_DELAY),
     );
   }

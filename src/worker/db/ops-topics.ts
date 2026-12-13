@@ -94,8 +94,8 @@ export const topicOps = {
 
   /** Tout un sujet en une seule réponse : le navigateur n'a plus rien à demander pour le parcourir. */
   "topics.get"(cx: Cx, args: { slug: string }): Raw {
-    const head = cx.store.first<{ id: string; status: TopicStatus }>(
-      "SELECT id, status FROM topics WHERE slug = ?",
+    const head = cx.store.first<{ id: string; status: TopicStatus; seq: number }>(
+      "SELECT id, status, seq FROM topics WHERE slug = ?",
       args.slug,
     );
     if (!head || (head.status === "draft" && !isStaff(cx.viewer))) throw fail.notFound("Ce sujet n'existe pas.");
@@ -103,7 +103,7 @@ export const topicOps = {
     if (!view) throw fail.notFound("Ce sujet n'existe pas.");
     const mine = readMine(cx, head.id);
     return new Raw(
-      `{"snapshot":${cx.cache.json(view)},"mine":${JSON.stringify(mine)},"online":${cx.online(head.id)}}`,
+      `{"snapshot":${cx.cache.json(view)},"mine":${JSON.stringify(mine)},"online":${cx.online(head.id)},"seq":${head.seq}}`,
     );
   },
 
@@ -127,6 +127,7 @@ export const topicOps = {
       n_reflections: 0,
       n_replies: 0,
       last_activity_at: null,
+      seq: 0,
       author_pseudo: admin.pseudo,
       author_role: admin.role,
     };

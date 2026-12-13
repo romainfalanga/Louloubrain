@@ -17,6 +17,9 @@ export function randomKey(): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** Laisse passer quelques millisecondes, pour que deux actions successives n'aient pas la même date. */
+export const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
 export function unique(prefix: string): string {
   counter++;
   return `${prefix}${counter}${Math.random().toString(36).slice(2, 7)}`;

@@ -54,6 +54,7 @@ export const schemas: Schemas = {
   "auth.resetComplete": z.object({ resetToken: secretToken, key }),
 
   "me.activity": null,
+  "me.seen": z.object({ until: z.number().int().min(0).max(1e14) }),
 
   "topics.list": null,
   "topics.get": z.object({ slug }),

@@ -42,6 +42,7 @@ const ROUTES: Route[] = [
   { method: "POST", path: "/api/auth/reset", op: "auth.resetComplete", limit: "auth" },
 
   { method: "GET", path: "/api/me/activity", op: "me.activity", limit: "read" },
+  { method: "POST", path: "/api/me/activity/seen", op: "me.seen", limit: "write" },
 
   { method: "GET", path: "/api/topics", op: "topics.list", limit: "read" },
   { method: "POST", path: "/api/topics", op: "topics.create", limit: "write" },
