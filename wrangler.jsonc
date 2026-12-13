@@ -6,6 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
   "workers_dev": true,
+  // Pas d'adresse d'aperçu par version : le site n'a qu'une seule adresse publique.
+  "preview_urls": false,
 
   // Le site est une application monopage : seules les routes /api/* font tourner le Worker.
   // Toutes les autres requêtes sont servies comme fichiers statiques, gratuitement.
