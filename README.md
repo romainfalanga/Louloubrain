@@ -121,6 +121,8 @@ Le site doit tourner pendant ce temps (`npm run dev` dans un autre terminal). Le
    npx wrangler secret delete SETUP_TOKEN
    ```
 
+Pour vérifier que le site répond, ouvre `https://ton-adresse/api/health`. La réponse donne la version du schéma et le lieu d'hébergement de la base. Si elle contient `"jurisdiction":"eu"` et `"confirmed":true`, la base est bien hébergée dans l'Union européenne.
+
 ## Règles à respecter
 
 - **Ne jamais renommer ni supprimer la classe `LoulouBrainDB`**, ni sa ligne dans `migrations` de `wrangler.jsonc`. Toutes les données du site y sont attachées et partiraient avec elle.

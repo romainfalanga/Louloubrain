@@ -152,6 +152,17 @@ export class LoulouBrainDB extends DurableObject {
     }
   }
 
+  /**
+   * Sonde de santé : la base répond, et dit où elle est hébergée.
+   * La juridiction est celle que porte l'identifiant de l'objet lui-même. Elle est vide dans l'émulateur local.
+   */
+  health(): { schema: number; jurisdiction: string | null } {
+    return {
+      schema: this.store.scalar("SELECT IFNULL(MAX(version), 0) FROM _schema"),
+      jurisdiction: this.ctx.id.jurisdiction ?? null,
+    };
+  }
+
   /* ---- Direct : une connexion WebSocket par personne qui lit un sujet ---- */
 
   override async fetch(request: Request): Promise<Response> {

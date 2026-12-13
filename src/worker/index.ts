@@ -97,16 +97,21 @@ function failure(status: number, code: string, message: string): Response {
   return json(status, JSON.stringify({ error: { code, message } }));
 }
 
-function database(env: Env) {
-  let namespace = env.DB;
+/** L'espace où vit la base, et la juridiction demandée pour elle. */
+function home(env: Env) {
   try {
     // Les données restent dans l'Union européenne.
-    namespace = env.DB.jurisdiction("eu");
+    return { namespace: env.DB.jurisdiction("eu"), jurisdiction: "eu" as const };
   } catch (error) {
     // L'émulateur local ne connaît pas les juridictions : c'est le seul cas où l'on s'en passe.
     // Toute autre erreur doit remonter, sinon le site écrirait dans une autre base que la sienne.
     if (!(error instanceof Error) || !error.message.includes("not implemented in workerd")) throw error;
+    return { namespace: env.DB, jurisdiction: null };
   }
+}
+
+function database(env: Env) {
+  const { namespace } = home(env);
   return namespace.get(namespace.idFromName("main"));
 }
 
@@ -147,6 +152,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
   if (url.pathname === "/api/live") return handleLive(request, env, url);
   if (url.pathname === "/api/avatar" && reading) return handleAvatar(request, env);
+  if (url.pathname === "/api/health" && reading) return handleHealth(request, env);
 
   let matched: { route: Compiled; params: Record<string, string> } | null = null;
   let pathKnown = false;
@@ -215,6 +221,26 @@ async function handleAvatar(request: Request, env: Env): Promise<Response> {
       "Content-Security-Policy": "default-src 'none'",
     },
   });
+}
+
+/**
+ * Sonde de santé, pour un outil de surveillance ou une vérification à la main.
+ * « jurisdiction » vaut « eu » quand la base est hébergée dans l'Union européenne, et « confirmed »
+ * indique que la base elle-même annonce la même juridiction que celle demandée par ce code.
+ */
+async function handleHealth(request: Request, env: Env): Promise<Response> {
+  if (!(await withinLimit(env, "read", request))) return failure(429, "trop_rapide", "Réessaie dans un instant.");
+  const { namespace, jurisdiction } = home(env);
+  const state = await namespace.get(namespace.idFromName("main")).health();
+  return json(
+    200,
+    JSON.stringify({
+      ok: true,
+      schema: state.schema,
+      jurisdiction,
+      confirmed: jurisdiction !== null && state.jurisdiction === jurisdiction,
+    }),
+  );
 }
 
 export default {
