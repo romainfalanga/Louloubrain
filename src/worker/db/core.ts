@@ -1,5 +1,6 @@
 /** Briques de base de la couche de données : accès SQL, erreurs, contexte d'une opération. */
 import type { LiveEvent, MeDTO, NodeDTO, NodeStatus, Role, TopicDTO, TopicStatus, UserDTO } from "../../shared/types";
+import type { RateClass } from "./gate";
 import type { TopicCache } from "./topic-cache";
 
 /* ---- Lignes telles qu'elles sont stockées ---- */
@@ -121,6 +122,10 @@ export const fail = {
 export interface CallCx {
   /** Jeton de session lu dans le cookie, s'il y en a un. */
   token: string | null;
+  /** Ce qui identifie le visiteur pour les limites de débit (voir rateKey). */
+  visitor: string;
+  /** Famille de la requête, qui fixe sa limite de débit. */
+  rate: RateClass;
 }
 
 export interface Bindings {

@@ -24,7 +24,8 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoulouBrainDB"] }],
 
-  // Garde-fous par adresse IP, sur une minute. Les limites par personne sont dans la base.
+  // Garde-fous par adresse IP, sur une minute. Ces compteurs de Cloudflare sont approximatifs.
+  // Les mêmes limites sont appliquées de façon stricte par la base (src/worker/db/gate.ts) : garder les deux à jour.
   "ratelimits": [
     { "name": "RL_AUTH", "namespace_id": "88201", "simple": { "limit": 30, "period": 60 } },
     { "name": "RL_WRITE", "namespace_id": "88202", "simple": { "limit": 120, "period": 60 } },

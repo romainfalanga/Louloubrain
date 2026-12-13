@@ -7,18 +7,17 @@
  * à la base (le Durable Object LoulouBrainDB), qui fait toutes les vérifications métier.
  */
 import { readSessionCookie, sessionCookie } from "./cookies";
+import { rateKey, type RateClass } from "./db/gate";
 import type { CallResult } from "./db/object";
 import type { OpName } from "./db/ops";
 
 export { LoulouBrainDB } from "./db/object";
 
-type Limit = "auth" | "write" | "read";
-
 interface Route {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   op: OpName;
-  limit: Limit;
+  limit: RateClass;
   /** Paramètres ajoutés d'office à l'opération. */
   fixed?: Record<string, string>;
   /** Paramètres de recherche (?q=...) transmis à l'opération. */
@@ -115,15 +114,31 @@ function database(env: Env) {
   return namespace.get(namespace.idFromName("main"));
 }
 
-async function withinLimit(env: Env, limit: Limit, request: Request): Promise<boolean> {
+/** Le visiteur, tel que les limites de débit le reconnaissent. */
+function visitorOf(request: Request): string {
+  return rateKey(request.headers.get("CF-Connecting-IP"));
+}
+
+let limiterWarned = false;
+
+/**
+ * Premier étage des limites de débit : les compteurs de Cloudflare, rapides mais approximatifs.
+ * Le second étage, exact, est tenu par la base (src/worker/db/gate.ts).
+ */
+async function edgeLimit(env: Env, limit: RateClass, request: Request): Promise<"ok" | "exceeded" | "unavailable"> {
   const limiter = limit === "auth" ? env.RL_AUTH : limit === "write" ? env.RL_WRITE : env.RL_READ;
-  const key = request.headers.get("CF-Connecting-IP") ?? "inconnu";
   try {
-    return (await limiter.limit({ key })).success;
-  } catch {
-    // Si le compteur est indisponible, on laisse passer : la base a ses propres garde-fous.
-    return true;
+    return (await limiter.limit({ key: visitorOf(request) })).success ? "ok" : "exceeded";
+  } catch (error) {
+    // Si le compteur est indisponible, on laisse passer : la base applique les mêmes limites.
+    if (!limiterWarned) console.warn("[louloubrain] compteur de débit de Cloudflare indisponible", error);
+    limiterWarned = true;
+    return "unavailable";
   }
+}
+
+async function withinLimit(env: Env, limit: RateClass, request: Request): Promise<boolean> {
+  return (await edgeLimit(env, limit, request)) !== "exceeded";
 }
 
 /**
@@ -211,7 +226,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (body instanceof Response) return body;
 
   const token = readSessionCookie(request.headers.get("Cookie"));
-  const result: CallResult = await database(env).call({ token }, route.op, params, body);
+  const result: CallResult = await database(env).call(
+    { token, visitor: visitorOf(request), rate: route.limit },
+    route.op,
+    params,
+    body,
+  );
   if (!result.ok) return failure(result.status, result.code, result.message);
 
   const headers: Record<string, string> = {};
@@ -234,7 +254,12 @@ async function handleLive(request: Request, env: Env, url: URL): Promise<Respons
 /** Image de profil du site. Son adresse change à chaque nouvelle image : elle peut rester en cache. */
 async function handleAvatar(request: Request, env: Env): Promise<Response> {
   if (!(await withinLimit(env, "read", request))) return failure(429, "trop_rapide", "Réessaie dans un instant.");
-  const result = await database(env).call({ token: null }, "site.avatar", {}, null);
+  const result = await database(env).call(
+    { token: null, visitor: visitorOf(request), rate: "read" },
+    "site.avatar",
+    {},
+    null,
+  );
   if (!result.ok) return failure(result.status, result.code, result.message);
   const { type, data } = JSON.parse(result.json) as { type: string; data: string };
   return new Response(Buffer.from(data, "base64"), {
@@ -251,11 +276,15 @@ async function handleAvatar(request: Request, env: Env): Promise<Response> {
  * Sonde de santé, pour un outil de surveillance ou une vérification à la main.
  * « jurisdiction » vaut « eu » quand la base est hébergée dans l'Union européenne, et « confirmed »
  * indique que la base elle-même annonce la même juridiction que celle demandée par ce code.
+ * « edgeLimiter » indique que le compteur de débit de Cloudflare a répondu.
  */
 async function handleHealth(request: Request, env: Env): Promise<Response> {
-  if (!(await withinLimit(env, "read", request))) return failure(429, "trop_rapide", "Réessaie dans un instant.");
+  const tooFast = () => failure(429, "trop_rapide", "Réessaie dans un instant.");
+  const edge = await edgeLimit(env, "read", request);
+  if (edge === "exceeded") return tooFast();
   const { namespace, jurisdiction } = home(env);
-  const state = await namespace.get(namespace.idFromName("main")).health();
+  const state = await namespace.get(namespace.idFromName("main")).health(visitorOf(request));
+  if (!state) return tooFast();
   return json(
     200,
     JSON.stringify({
@@ -263,6 +292,7 @@ async function handleHealth(request: Request, env: Env): Promise<Response> {
       schema: state.schema,
       jurisdiction,
       confirmed: jurisdiction !== null && state.jurisdiction === jurisdiction,
+      edgeLimiter: edge === "ok",
     }),
   );
 }

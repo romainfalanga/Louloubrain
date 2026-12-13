@@ -7,7 +7,13 @@ describe("sonde de santé", () => {
     const reply = await new Browser().request("GET", "/api/health");
     expect(reply.status).toBe(200);
     // L'émulateur local ne connaît pas les juridictions : la sonde le dit au lieu d'annoncer l'Europe.
-    expect(reply.data).toEqual({ ok: true, schema: MIGRATIONS.length, jurisdiction: null, confirmed: false });
+    expect(reply.data).toEqual({
+      ok: true,
+      schema: MIGRATIONS.length,
+      jurisdiction: null,
+      confirmed: false,
+      edgeLimiter: true,
+    });
     expect(reply.headers.get("Cache-Control")).toBe("no-store");
   });
 

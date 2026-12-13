@@ -12,6 +12,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { LiveEvent, LiveMessage } from "../../shared/types";
 import { readSessionCookie } from "../cookies";
 import { Fail, isStaff, Raw, Store, type Bindings, type CallCx, type Cx, type Memo } from "./core";
+import { Gate, rateKey } from "./gate";
 import { resolveViewer } from "./ops-auth";
 import { handlers, isOpName, schemas } from "./ops";
 import { MIGRATIONS } from "./schema";
@@ -38,6 +39,7 @@ export class LoulouBrainDB extends DurableObject {
   private readonly store: Store;
   private readonly cache: TopicCache;
   private readonly memo: Memo = { users: null };
+  private readonly gate = new Gate();
   private readonly onlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly onlineCounts = new Map<string, { n: number; at: number }>();
 
@@ -70,6 +72,15 @@ export class LoulouBrainDB extends DurableObject {
    */
   async call(callCx: CallCx, op: string, params: Record<string, string>, body: string | null): Promise<CallResult> {
     if (!isOpName(op)) return { ok: false, status: 404, code: "introuvable", message: "Opération inconnue." };
+    const now = Date.now();
+    if (!this.gate.allow(callCx.rate, callCx.visitor, now)) {
+      return {
+        ok: false,
+        status: 429,
+        code: "trop_rapide",
+        message: "Doucement, tu vas un peu vite. Réessaie dans un instant.",
+      };
+    }
 
     let input: Record<string, unknown> = {};
     if (body) {
@@ -101,7 +112,6 @@ export class LoulouBrainDB extends DurableObject {
       args = checked.data;
     }
 
-    const now = Date.now();
     const pending: { topicId: string; event: LiveEvent; seq?: number }[] = [];
     let session: string | null | undefined;
     const run = handlers[op] as (cx: Cx, args: unknown) => unknown;
@@ -155,8 +165,10 @@ export class LoulouBrainDB extends DurableObject {
   /**
    * Sonde de santé : la base répond, et dit où elle est hébergée.
    * La juridiction est celle que porte l'identifiant de l'objet lui-même. Elle est vide dans l'émulateur local.
+   * Renvoie null quand le visiteur a dépassé sa limite de lectures.
    */
-  health(): { schema: number; jurisdiction: string | null } {
+  health(visitor: string): { schema: number; jurisdiction: string | null } | null {
+    if (!this.gate.allow("read", visitor, Date.now())) return null;
     return {
       schema: this.store.scalar("SELECT IFNULL(MAX(version), 0) FROM _schema"),
       jurisdiction: this.ctx.id.jurisdiction ?? null,
@@ -168,6 +180,9 @@ export class LoulouBrainDB extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket attendu", { status: 426 });
+    }
+    if (!this.gate.allow("read", rateKey(request.headers.get("CF-Connecting-IP")), Date.now())) {
+      return new Response("Trop de requêtes", { status: 429 });
     }
     const slug = new URL(request.url).searchParams.get("topic") ?? "";
     const topic = this.store.first<{ id: string; status: string; seq: number }>(
