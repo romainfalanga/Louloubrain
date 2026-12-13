@@ -226,6 +226,27 @@ describe("modifier et supprimer", () => {
     expect((await load(bob, subject.slug)).snapshot.nodes[0]!.body).toBe("Premier jet, corrigé.");
   });
 
+  it("laisse l'administration corriger un texte verrouillé en recalant les passages cités", async () => {
+    const owner = await admin();
+    const alice = await member();
+    const bob = await member();
+    const subject = await topic(owner);
+    const root = await post(alice, subject.slug, "Une question d'abord ? Ensuite la vraie thèse du texte.");
+    const quote = "la vraie thèse";
+    const start = root.body.indexOf(quote);
+    const child = await post(bob, subject.slug, "Je rebondis sur la thèse.", root.id, { start, end: start + quote.length, quote });
+
+    expect((await alice.browser.put(`/api/admin/nodes/${root.id}`, { body: "Ensuite la vraie thèse du texte." })).status).toBe(403);
+    const gone = await owner.browser.put(`/api/admin/nodes/${root.id}`, { body: "Un tout autre texte." });
+    expect(gone.status).toBe(409);
+
+    const fixed = await owner.browser.put<NodeDTO>(`/api/admin/nodes/${root.id}`, { body: "Ensuite la vraie thèse du texte." });
+    expect(fixed.status).toBe(200);
+    const nodes = (await load(bob, subject.slug)).snapshot.nodes;
+    expect(nodes.find((n) => n.id === root.id)!.body).toBe("Ensuite la vraie thèse du texte.");
+    expect(nodes.find((n) => n.id === child.id)!.anchor).toEqual({ start: 8, end: 8 + quote.length, quote });
+  });
+
   it("supprime un texte sans rebond, et garde une coquille vide quand des rebonds en dépendent", async () => {
     const owner = await admin();
     const alice = await member();

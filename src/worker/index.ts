@@ -56,6 +56,7 @@ const ROUTES: Route[] = [
   { method: "POST", path: "/api/nodes/:id/report", op: "nodes.report", limit: "write" },
   { method: "POST", path: "/api/nodes/:id/moderate", op: "nodes.moderate", limit: "write" },
 
+  { method: "PUT", path: "/api/admin/nodes/:id", op: "admin.nodes.revise", limit: "write" },
   { method: "GET", path: "/api/admin/overview", op: "admin.overview", limit: "read" },
   { method: "POST", path: "/api/admin/reports/:id/resolve", op: "admin.reports.resolve", limit: "write" },
   { method: "GET", path: "/api/admin/users", op: "admin.users.list", limit: "read", query: ["q", "offset"] },

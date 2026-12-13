@@ -8,6 +8,7 @@ import {
   isStaff,
   logModeration,
   NODE_SELECT,
+  requireAdmin,
   requireStaff,
   requireUser,
   toNodeDTO,
@@ -302,6 +303,52 @@ export const nodeOps = {
       }
     }
     return dto;
+  },
+
+  /**
+   * Correction d'un texte par l'administration, même quand on y a déjà rebondi.
+   * Chaque passage cité par un rebond doit rester dans le nouveau texte : ses positions sont recalées.
+   */
+  "admin.nodes.revise"(cx: Cx, args: { id: string; body: string }): NodeDTO {
+    requireAdmin(cx);
+    const node = loadNode(cx, args.id);
+    if (node.status === "deleted") throw fail.notFound("Cette contribution n'existe plus.");
+    const body = checkBody(args.body);
+    const shift = body.length - node.body.length;
+
+    const children = cx.store.all<Pick<NodeRow, "id" | "anchor_start" | "anchor_end" | "anchor_quote">>(
+      "SELECT id, anchor_start, anchor_end, anchor_quote FROM contributions WHERE parent_id = ? AND anchor_quote IS NOT NULL",
+      node.id,
+    );
+    const moved = children.map((child) => {
+      const start = Math.max(0, (child.anchor_start ?? 0) + shift);
+      const end = Math.max(start, (child.anchor_end ?? 0) + shift);
+      const anchor = resolveAnchor(body, { start, end, quote: child.anchor_quote ?? "" });
+      if (!anchor) throw fail.conflict("Un passage cité par un rebond disparaîtrait de ce texte.", "verrouille");
+      return { id: child.id, anchor };
+    });
+
+    cx.store.run("UPDATE contributions SET body = ?, edited_at = ? WHERE id = ?", body, cx.now, node.id);
+    for (const { id, anchor } of moved) {
+      cx.store.run(
+        "UPDATE contributions SET anchor_start = ?, anchor_end = ?, anchor_quote = ? WHERE id = ?",
+        anchor.start,
+        anchor.end,
+        anchor.quote,
+        id,
+      );
+    }
+    logModeration(cx, "corriger", node.id);
+
+    const wasPublic = cx.cache.get(node.topic_id)?.byId.has(node.id) ?? false;
+    const view = cx.cache.rebuild(node.topic_id);
+    if (wasPublic && view) {
+      for (const id of [node.id, ...moved.map((m) => m.id)]) {
+        const dto = view.byId.get(id);
+        if (dto) cx.emit(node.topic_id, { t: "node", node: dto });
+      }
+    }
+    return toNodeDTO({ ...node, body, edited_at: cx.now });
   },
 
   "nodes.delete"(cx: Cx, args: { id: string }): { ok: true } {

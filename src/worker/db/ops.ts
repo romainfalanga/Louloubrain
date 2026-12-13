@@ -81,6 +81,7 @@ export const schemas: Schemas = {
   }),
   "nodes.edit": z.object({ id, body: longText }),
   "nodes.delete": z.object({ id }),
+  "admin.nodes.revise": z.object({ id, body: longText }),
   "nodes.heart": z.object({ id, on: z.boolean() }),
   "nodes.report": z.object({ id, reason: z.string().max(LIMITS.reasonMax * 4).default("") }),
   "nodes.moderate": z.object({ id, action: z.enum(["hide", "publish", "feature", "unfeature"]) }),
